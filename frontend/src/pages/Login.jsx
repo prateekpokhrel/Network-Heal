@@ -975,7 +975,7 @@ export default function Login({ onLogin }) {
               strokeWidth={2.2}
             />
 
-            NeuroHeal Operations
+            Network Heal Operations
 
           </div>
 
