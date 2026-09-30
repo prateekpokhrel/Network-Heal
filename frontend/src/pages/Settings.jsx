@@ -398,9 +398,9 @@ export default function Settings(){
           {tab==="Network"&&(
             <>
               <div className="stat-row">
-                <span>Frontend mode</span>
+                <span>Frontend API</span>
                 <Badge tone="blue">
-                  Phase 1
+                  http://localhost:5173/
                 </Badge>
               </div>
 
@@ -428,7 +428,7 @@ export default function Settings(){
               <div className="stat-row">
                 <span>Current data source</span>
                 <Badge tone="orange">
-                  Local simulation
+                  Virtual Ad-Hoc Network simulation
                 </Badge>
               </div>
 
@@ -436,12 +436,7 @@ export default function Settings(){
                 className="notice info"
                 style={{marginTop:12}}
               >
-                Phase 1 runs the virtual mesh network
-                locally in the frontend. Phase 2 will
-                connect the console to the Spring Boot
-                backend and PostgreSQL database. Phase 3
-                will connect the AI prediction and recovery
-                services.
+               @ 2026 Network Heal. All rights reserved. 
               </div>
             </>
           )}

@@ -131,7 +131,7 @@ function Shell({user,onLogout}){
             <div className="brand-mark">NH</div>
 
             <div className="brand-copy">
-              <h1>NeuroHeal</h1>
+              <h1>Network Heal</h1>
               <span>Mesh Operations Console</span>
             </div>
           </div>
@@ -405,7 +405,7 @@ export default function App(){
               fontWeight:600
             }}
         >
-          Loading NeuroHeal...
+         Please wait! Loading Network Heal...
         </div>
     );
   }
