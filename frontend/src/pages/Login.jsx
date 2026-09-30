@@ -1128,10 +1128,7 @@ export default function Login({ onLogin }) {
 
           <div className="footer-note">
 
-            Production deployment should set the
-            VITE_FIREBASE_* values and enable the
-            appropriate Firebase Authentication provider.
-            Only the Operator role is exposed by this interface.
+            @ 2026 Network Heal. All rights reserved.
 
           </div>
 
