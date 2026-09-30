@@ -1,0 +1,7 @@
+
+ai_service/models/recoverability engine/recoverability engine model/*.pkl
+
+ai_service/models/recoverability engine/recoverability engine model/*.joblib
+
+*.pkl
+*.joblib

@@ -1,0 +1,1 @@
+package com.neuroheal.dto; import java.util.*; public record NetworkSnapshot(boolean running,long activeNodes,long isolatedNodes,long activeIncidents,double avgBattery,double avgCpu,double throughput,long packets){ }

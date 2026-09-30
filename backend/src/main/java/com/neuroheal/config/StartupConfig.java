@@ -1,0 +1,1 @@
+package com.neuroheal.config; import com.neuroheal.service.NetworkService; import org.springframework.boot.CommandLineRunner; import org.springframework.context.annotation.*; @Configuration public class StartupConfig { @Bean CommandLineRunner seed(NetworkService n){return args->{n.seed();};} }

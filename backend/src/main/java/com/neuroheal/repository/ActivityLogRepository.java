@@ -1,0 +1,1 @@
+package com.neuroheal.repository; import com.neuroheal.entity.ActivityLog; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface ActivityLogRepository extends JpaRepository<ActivityLog,Long>{List<ActivityLog> findTop10ByOrderByTimeDesc();}

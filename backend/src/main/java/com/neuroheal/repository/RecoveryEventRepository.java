@@ -1,0 +1,1 @@
+package com.neuroheal.repository; import com.neuroheal.entity.*; import org.springframework.data.jpa.repository.JpaRepository; import java.util.*; public interface RecoveryEventRepository extends JpaRepository<RecoveryEvent,Long>{List<RecoveryEvent> findAllByOrderByTimeDesc();}

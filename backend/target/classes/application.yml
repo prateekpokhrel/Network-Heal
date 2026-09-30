@@ -1,0 +1,43 @@
+server:
+  port: ${SERVER_PORT:8087}
+
+spring:
+  application:
+    name: neuroheal-backend
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/neuroheal}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:kiit}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+app:
+  ai-service-url: ${AI_SERVICE_URL:http://localhost:8006}
+  ai-service-predict-path: ${AI_SERVICE_PREDICT_PATH:/api/v1/ai/predict}
+
+  simulation:
+    telemetry-ms: ${SIMULATION_TELEMETRY_MS:2000}
+    fault-injection-ms: ${SIMULATION_FAULT_INJECTION_MS:18000}
+
+firebase:
+  enabled: ${FIREBASE_ENABLED:false}
+  service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
+
+logging:
+  level:
+    com.neuroheal: INFO
+    org.hibernate.SQL: WARN

@@ -1,0 +1,24 @@
+services:
+
+  ai_service:
+    build: ./ai_service
+    container_name: neuroheal-ai
+    restart: unless-stopped
+    ports:
+      - "8006:8006"
+
+  backend:
+    build: ./backend
+    container_name: neuroheal-backend
+    restart: unless-stopped
+    depends_on:
+      - ai_service
+    environment:
+      DB_URL: jdbc:postgresql://host.docker.internal:5433/neuroheal
+      DB_USERNAME: postgres
+      DB_PASSWORD: kiit
+      AI_SERVICE_URL: http://0.0.0.0:8006
+      SERVER_PORT: 8087
+      FIREBASE_ENABLED: "false"
+    ports:
+      - "8087:8087"

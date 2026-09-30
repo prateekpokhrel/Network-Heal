@@ -1,0 +1,1 @@
+package com.neuroheal.repository; import com.neuroheal.entity.Telemetry; import org.springframework.data.jpa.repository.JpaRepository; public interface TelemetryRepository extends JpaRepository<Telemetry,Long>{long countByTimeAfter(java.time.Instant time);}

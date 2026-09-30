@@ -1,0 +1,2 @@
+package com.neuroheal.config; import org.springframework.context.annotation.*; import org.springframework.core.type.AnnotatedTypeMetadata; import java.util.Map;
+public class FirebaseEnabledCondition implements Condition { public boolean matches(ConditionContext c,AnnotatedTypeMetadata m){return Boolean.parseBoolean(c.getEnvironment().getProperty("app.firebase.enabled","false")) && c.getEnvironment().getProperty("app.firebase.service-account-path","").isBlank()==false;} }

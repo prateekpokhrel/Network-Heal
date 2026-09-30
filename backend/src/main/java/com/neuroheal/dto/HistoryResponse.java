@@ -1,0 +1,1 @@
+package com.neuroheal.dto; import java.time.Instant; public record HistoryResponse(String incidentId,String nodeId,String severity,String faultType,String status,String recoveryResult,String repairedBy,Instant createdAt,Instant recoveredAt,String healthVerification,String reintegrationResult,Double probability){ }
