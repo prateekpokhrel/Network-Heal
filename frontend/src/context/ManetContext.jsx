@@ -194,66 +194,81 @@ const getDistance = (
         Number(second?.y ?? 50)
     );
 
+
 const normalizeNode = (node) => {
-    const id =
-        node?.nodeId ??
-        node?.id;
+    const id = node?.nodeId ?? node?.id;
 
     const severity =
         node?.faultSeverity ??
         node?.severity ??
         null;
 
-    const status = normalizeText(
-        node?.status,
-        "Active"
-    );
+    const status = normalizeText(node?.status, "Active");
+    const health = normalizeText(node?.health, "Healthy");
 
-    const health = normalizeText(
-        node?.health,
-        "Healthy"
-    );
+    const faultType = String(
+        node?.faultType ??
+        node?.fault_type ??
+        node?.detectedFault ??
+        node?.detected_fault ??
+        ""
+    )
+        .trim()
+        .toUpperCase()
+        .replace(/[\s-]+/g, "_");
+
+    const statusKey = String(status)
+        .toUpperCase()
+        .replace(/[\s-]+/g, "_");
+
+    const healthKey = String(health)
+        .toUpperCase()
+        .replace(/[\s-]+/g, "_");
+
+    const severityKey = String(severity ?? "")
+        .toUpperCase()
+        .replace(/[\s-]+/g, "_");
+
+    // Critical and failed nodes must not remain in active topology.
+    const isolated =
+        Boolean(node?.isolated) ||
+        statusKey === "ISOLATED" ||
+        statusKey === "FAILED" ||
+        healthKey === "CRITICAL" ||
+        severityKey === "CRITICAL";
 
     return {
         ...node,
+
         id,
         nodeId: id,
-        type: normalizeText(
-            node?.type,
-            "Router"
-        ),
-        status,
+
+        type: normalizeText(node?.type, "Router"),
+
+        status: isolated ? "Isolated" : status,
         health,
         severity,
         faultSeverity: severity,
-        battery: Number(
-            node?.battery ?? 100
-        ),
-        cpu: Number(
-            node?.cpu ?? 20
-        ),
-        x: Number(
-            node?.x ?? 50
-        ),
-        y: Number(
-            node?.y ?? 50
-        ),
-        throughput: Number(
-            node?.throughput ?? 75
-        ),
-        risk: Number(
-            node?.risk ?? 5
-        ),
-        isolated: Boolean(
-            node?.isolated
-        ),
-        aiCanHeal:
-            node?.aiCanHeal ?? null,
+        faultType,
+
+        battery: Number(node?.battery ?? 100),
+        cpu: Number(node?.cpu ?? 20),
+
+        x: Number(node?.x ?? 50),
+        y: Number(node?.y ?? 50),
+
+        throughput: Number(node?.throughput ?? 75),
+        risk: Number(node?.risk ?? 5),
+
+        isolated,
+
+        aiCanHeal: node?.aiCanHeal ?? null,
+
         predictionProbability:
-            node?.predictionProbability ??
-            null,
+            node?.predictionProbability ?? null,
     };
 };
+
 
 const getStableAngle = (nodeId) => {
     const value = String(nodeId || "")
@@ -400,7 +415,15 @@ export function ManetProvider({
     const localNodeIdsRef =
         useRef(new Set());
 
+    // IDs successfully deleted through the backend. Keep these as tombstones
+    // so stale /api/network snapshots cannot resurrect deleted nodes.
+    const deletedNodeIdsRef = useRef(new Set());
+
     const refreshInProgressRef =
+        useRef(false);
+
+    // Prevent duplicate prediction requests even before React commits state.
+    const predictionInFlightRef =
         useRef(false);
 
     const [selectedId, setSelectedId] =
@@ -549,26 +572,91 @@ export function ManetProvider({
                         incidentData,
                         historyData,
                         activityData,
+                        nodeData,
                     ] = await Promise.all([
                         api.getNetwork(),
                         api.getIncidents(),
                         api.getHistory(),
                         api.getActivity(),
+                        api.getNodes().catch(() => null),
                     ]);
 
+                    // /api/nodes is the authoritative database-backed list.
+                    // An empty array is meaningful: it must not fall back to a
+                    // potentially stale /api/network snapshot.
+                    const sourceNodes = Array.isArray(nodeData)
+                        ? nodeData
+                        : Array.isArray(network?.nodes)
+                            ? network.nodes
+                            : Array.isArray(network?.data?.nodes)
+                                ? network.data.nodes
+                                : [];
+
+                    const backendNodes = sourceNodes
+                        .map(normalizeNode)
+                        .filter((node) => {
+                            const id = String(node?.nodeId ?? node?.id ?? "").trim().toLowerCase();
+                            return id && !deletedNodeIdsRef.current.has(id);
+                        });
+
                     /*
-                     * Spring Boot is authoritative.
-                     * Never overwrite backend status/health/isolated/
-                     * telemetry with an older browser-side copy.
+                     * Record transitions only when they are observed in
+                     * authoritative backend snapshots. This makes isolation
+                     * and reintegration visible in the UI without fabricating
+                     * intermediate recovery states.
                      */
-                    const backendNodes =
-                        Array.isArray(
-                            network?.nodes
-                        )
-                            ? network.nodes.map(
-                                normalizeNode
-                            )
-                            : [];
+                    const previousById = new Map(
+                        nodesRef.current.map((node) => [
+                            String(node?.id ?? node?.nodeId ?? ""),
+                            node,
+                        ])
+                    );
+
+                    const observedTransitions = [];
+
+                    for (const node of backendNodes) {
+                        const id = String(node?.id ?? node?.nodeId ?? "");
+                        const previous = previousById.get(id);
+
+                        if (!previous || !id) {
+                            continue;
+                        }
+
+                        const wasIsolated =
+                            Boolean(previous?.isolated) ||
+                            String(previous?.status ?? "").toUpperCase() === "ISOLATED";
+
+                        const isIsolated =
+                            Boolean(node?.isolated) ||
+                            String(node?.status ?? "").toUpperCase() === "ISOLATED";
+
+                        if (!wasIsolated && isIsolated) {
+                            observedTransitions.push({
+                                text: `Node ${id} isolated by the backend`,
+                                type: "danger",
+                            });
+                        } else if (
+                            wasIsolated &&
+                            !isIsolated &&
+                            String(node?.status ?? "").toUpperCase() === "ACTIVE" &&
+                            String(node?.health ?? "").toUpperCase() === "HEALTHY"
+                        ) {
+                            observedTransitions.push({
+                                text: `Node ${id} recovered and reintegrated`,
+                                type: "success",
+                            });
+                        } else if (
+                            String(previous?.health ?? "").toUpperCase() !== "HEALTHY" &&
+                            String(node?.health ?? "").toUpperCase() === "HEALTHY" &&
+                            String(node?.status ?? "").toUpperCase() === "ACTIVE" &&
+                            !isIsolated
+                        ) {
+                            observedTransitions.push({
+                                text: `Node ${id} returned to healthy active state`,
+                                type: "success",
+                            });
+                        }
+                    }
 
                     nodesRef.current =
                         backendNodes;
@@ -607,6 +695,15 @@ export function ManetProvider({
                             : []
                     );
 
+                    // Add observed state transitions after the server activity
+                    // snapshot so they are not immediately overwritten.
+                    observedTransitions.forEach((transition) => {
+                        addActivity(
+                            transition.text,
+                            transition.type
+                        );
+                    });
+
                     if (
                         network &&
                         Array.isArray(
@@ -631,19 +728,37 @@ export function ManetProvider({
             [addActivity]
         );
 
+    const hasUnresolvedIncident = incidents.some(
+        (incident) =>
+            String(incident?.status ?? "").toLowerCase() !== "recovered"
+    );
+
     useEffect(() => {
         refresh();
 
-        const interval =
-            setInterval(
-                refresh,
-                3000
-            );
+        /*
+         * Poll faster while prediction/recovery is active so brief backend
+         * states (isolation, rerouting, reintegration) are not skipped by the
+         * old fixed 3-second interval. Return to a lighter cadence when idle.
+         *
+         * This observes real backend state; it does not invent UI transitions.
+         */
+        const intervalMs =
+            predictionStatus === "Running"
+                ? 350
+                : hasUnresolvedIncident
+                    ? 750
+                    : 3000;
+
+        const interval = window.setInterval(
+            refresh,
+            intervalMs
+        );
 
         return () => {
-            clearInterval(interval);
+            window.clearInterval(interval);
         };
-    }, [refresh]);
+    }, [refresh, predictionStatus, hasUnresolvedIncident]);
 
     const setNodes =
         useCallback(
@@ -671,8 +786,8 @@ export function ManetProvider({
             async (node) => {
                 const nodeId =
                     String(
-                        node?.id ??
                         node?.nodeId ??
+                        node?.id ??
                         ""
                     ).trim();
 
@@ -793,6 +908,9 @@ export function ManetProvider({
                     throw error;
                 }
 
+                // Only a successful server creation may clear a deletion tombstone.
+                deletedNodeIdsRef.current.delete(nodeId.toLowerCase());
+
                 const serverNode =
                     normalizeNode({
                         ...preparedNode,
@@ -854,42 +972,97 @@ export function ManetProvider({
             [addActivity]
         );
 
+    const deleteNode =
+        useCallback(
+            async (rawNodeId) => {
+                const nodeId = String(rawNodeId ?? "").trim();
+                if (!nodeId) {
+                    throw new Error("Node ID is required for deletion.");
+                }
+
+                const key = nodeId.toLowerCase();
+                const existingNode = nodesRef.current.find(
+                    (node) => String(node?.nodeId ?? node?.id ?? "").trim().toLowerCase() === key
+                );
+
+                if (!existingNode) {
+                    throw new Error(`Node ${nodeId} is not present in the current network.`);
+                }
+
+                // Persist first. Do not hide a node when the DELETE request fails.
+                const result = await api.deleteNode(nodeId);
+                if (result?.success === false || result?.data?.success === false) {
+                    throw new Error(
+                        result?.message || result?.data?.message ||
+                        `Backend rejected deletion of node ${nodeId}.`
+                    );
+                }
+
+                // Tombstone and update React state immediately after DELETE succeeds.
+                deletedNodeIdsRef.current.add(key);
+                const remaining = nodesRef.current.filter(
+                    (node) => String(node?.nodeId ?? node?.id ?? "").trim().toLowerCase() !== key
+                );
+                nodesRef.current = remaining;
+                setNodesState(remaining);
+                localNodeIdsRef.current.delete(nodeId);
+
+                setSelectedId((current) => {
+                    if (String(current ?? "").trim().toLowerCase() !== key) return current;
+                    return remaining.length ? String(remaining[0]?.nodeId ?? remaining[0]?.id ?? "") : null;
+                });
+
+                addActivity(`Node ${nodeId} deleted from the database-backed network`, "success");
+
+                // Refresh best-effort. The tombstone prevents stale responses from
+                // reintroducing the deleted node while other data is refreshed.
+                try {
+                    await refresh();
+                } catch (error) {
+                    addActivity(
+                        `Node ${nodeId} was deleted, but network refresh failed: ${error?.message || "unknown error"}`,
+                        "warning"
+                    );
+                }
+
+                return result;
+            },
+            [addActivity, refresh]
+        );
+
     const predictFault =
         useCallback(
             async () => {
-                if (
-                    predictionStatus ===
-                    "Running"
-                ) {
+                // Ref lock closes the small race before state updates render.
+                if (predictionInFlightRef.current) {
                     return;
                 }
 
-                setPredictionStatus(
-                    "Running"
-                );
+                predictionInFlightRef.current = true;
+                setPredictionStatus("Running");
 
-                setPredictionResult(
-                    null
-                );
-
+                // Keep the last successful result visible while this cycle runs.
+                // Clearing it here made the result panels flash empty in the
+                // recording and obscured which node was being recovered.
                 addActivity(
                     "AI fault prediction analysis started",
                     "info"
                 );
 
                 try {
-                    const result =
-                        await api.predictFaults();
+                    const result = await api.predictFaults();
 
-                    setPredictionResult(
-                        result
-                    );
+                    if (result && typeof result === "object") {
+                        setPredictionResult(result);
+                    } else {
+                        throw new Error(
+                            "AI prediction returned an empty or invalid response."
+                        );
+                    }
 
                     await refresh();
 
-                    setPredictionStatus(
-                        "Completed"
-                    );
+                    setPredictionStatus("Completed");
 
                     addActivity(
                         "AI fault prediction completed",
@@ -898,9 +1071,8 @@ export function ManetProvider({
 
                     return result;
                 } catch (error) {
-                    setPredictionStatus(
-                        "Ready"
-                    );
+                    // Preserve the previous successful result for diagnosis.
+                    setPredictionStatus("Ready");
 
                     addActivity(
                         error?.message ||
@@ -909,10 +1081,11 @@ export function ManetProvider({
                     );
 
                     throw error;
+                } finally {
+                    predictionInFlightRef.current = false;
                 }
             },
             [
-                predictionStatus,
                 refresh,
                 addActivity,
             ]
@@ -922,20 +1095,37 @@ export function ManetProvider({
         useCallback(
             async (id) => {
                 try {
-                    await api.repairNode(
-                        id
-                    );
+                    const response = await api.repairNode(id);
+                    const result = response?.data ?? response;
 
-                    localNodeIdsRef.current.delete(
-                        String(id)
-                    );
+                    // Never let the UI claim success unless the backend returned
+                    // a committed, verified, reintegrated incident outcome.
+                    const status = String(result?.status ?? "").toLowerCase();
+                    const verification = String(result?.healthVerification ?? "").toUpperCase();
+                    const reintegration = String(result?.reintegrationResult ?? "").toUpperCase();
 
+                    if (
+                        status !== "recovered" ||
+                        verification !== "PASSED" ||
+                        reintegration !== "REINTEGRATED"
+                    ) {
+                        throw new Error(
+                            result?.message ||
+                            `Repair for ${id} was not verified by the backend. ` +
+                            `Status=${result?.status ?? "missing"}, ` +
+                            `verification=${result?.healthVerification ?? "missing"}, ` +
+                            `reintegration=${result?.reintegrationResult ?? "missing"}.`
+                        );
+                    }
+
+                    localNodeIdsRef.current.delete(String(id));
                     await refresh();
 
                     addActivity(
-                        `Operator recovery completed for ${id}`,
+                        `Operator recovery verified and committed for ${id}`,
                         "success"
                     );
+                    return result;
                 } catch (error) {
                     addActivity(
                         error?.message ||
@@ -955,6 +1145,7 @@ export function ManetProvider({
                 nodes,
                 setNodes,
                 addNode,
+                deleteNode,
                 selectedId,
                 setSelectedId,
                 running,
@@ -979,6 +1170,7 @@ export function ManetProvider({
                 nodes,
                 setNodes,
                 addNode,
+                deleteNode,
                 selectedId,
                 running,
                 predictionStatus,

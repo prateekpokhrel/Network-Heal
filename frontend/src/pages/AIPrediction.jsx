@@ -19,11 +19,17 @@ export default function AIPrediction() {
         nodes = [],
     } = useManet();
 
-    const target = predictionResult
+    const resultNodeId =
+        predictionResult?.nodeId ??
+        predictionResult?.node_id ??
+        predictionResult?.id ??
+        null;
+
+    const target = resultNodeId != null
         ? nodes.find(
             (node) =>
-                String(node.id) ===
-                String(predictionResult.nodeId)
+                String(node?.nodeId ?? node?.id ?? "") ===
+                String(resultNodeId)
         )
         : null;
 
@@ -60,11 +66,15 @@ export default function AIPrediction() {
             : null;
 
     const normalizedFaultType = String(
-        predictionResult?.faultType || ""
+        predictionResult?.faultType ??
+        predictionResult?.fault_type ??
+        predictionResult?.predictedFaultType ??
+        predictionResult?.predicted_fault_type ??
+        ""
     )
         .trim()
         .toUpperCase()
-        .replace(/[-\s]+/g, "_");
+        .replace(/[\s-]+/g, "_");
 
     const operatorOnlyFault = new Set([
         "LOW_BATTERY",
@@ -73,8 +83,21 @@ export default function AIPrediction() {
         "NODE_FAILURE",
     ]).has(normalizedFaultType);
 
+    const aiOnlyFaults = new Set([
+        "NORMAL",
+        "LINK_FAILURE",
+        "ROUTE_FAILURE",
+        "CONGESTION",
+        "PACKET_LOSS",
+        "SIGNAL_LOSS",
+        "HIGH_CPU",
+        "HIGH_MEMORY",
+    ]);
+
+    // Recovery ownership is an application policy, not a severity flag.
+    // NORMAL and every non-hardware fault must stay on the AI path.
     const recoveryIsAi =
-        Boolean(predictionResult?.aiCanHeal) &&
+        aiOnlyFaults.has(normalizedFaultType) ||
         !operatorOnlyFault;
 
     const progressValue = isCompleted
@@ -84,7 +107,175 @@ export default function AIPrediction() {
             : 0;
 
     return (
-        <>
+        <div className="nh-page nh-ai-prediction">
+<style>{`
+  .nh-ai-prediction {
+    --nh-bg: #f4f6f9;
+    --nh-surface: #ffffff;
+    --nh-border: #dce3eb;
+    --nh-line: #e8edf3;
+    --nh-text: #182536;
+    --nh-muted: #526176;
+    --nh-blue: #356cae;
+    width: 100%;
+    min-width: 0;
+    color: var(--nh-text);
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .nh-ai-prediction *, .nh-ai-prediction *::before, .nh-ai-prediction *::after { box-sizing: border-box; }
+  .nh-ai-prediction .grid { gap: 16px; }
+  .nh-ai-prediction .section-gap { margin-top: 18px; }
+  .nh-ai-prediction .card {
+    min-width: 0;
+    padding: 19px;
+    background: var(--nh-surface);
+    border: 1px solid var(--nh-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
+  }
+  .nh-ai-prediction .card-title, .nh-ai-prediction .card h2, .nh-ai-prediction .card h3 {
+    color: #1d2939;
+    font-size: 19px;
+    line-height: 1.4;
+    font-weight: 720;
+    letter-spacing: -.2px;
+  }
+  .nh-ai-prediction .page-head, .nh-ai-prediction .pagehead {
+    margin-bottom: 20px;
+  }
+  .nh-ai-prediction .page-head h1, .nh-ai-prediction .pagehead h1,
+  .nh-ai-prediction .page-title {
+    color: #172335;
+    font-size: 30px;
+    line-height: 1.25;
+    font-weight: 750;
+    letter-spacing: -.55px;
+  }
+  .nh-ai-prediction .muted, .nh-ai-prediction .metric-label {
+    color: var(--nh-muted);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .nh-ai-prediction .metric {
+    color: #172335;
+    font-size: clamp(29px, 2.2vw, 36px);
+    font-weight: 760;
+    line-height: 1.2;
+    letter-spacing: -.5px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .nh-ai-prediction .stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    min-width: 0;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--nh-line);
+    color: var(--nh-muted);
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  .nh-ai-prediction .stat-row:last-child { border-bottom: 0; }
+  .nh-ai-prediction .stat-row > span { min-width: 0; overflow-wrap: anywhere; }
+  .nh-ai-prediction .stat-row strong {
+    color: #1d2939;
+    font-size: 16px;
+    font-weight: 720;
+    text-align: right;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .nh-ai-prediction .btn {
+    min-height: 40px;
+    padding: 9px 14px;
+    border-radius: 6px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .nh-ai-prediction .btn.primary {
+    background: #285f9e;
+    border-color: #285f9e;
+    color: #fff;
+  }
+  .nh-ai-prediction .notice {
+    padding: 13px 15px;
+    border-radius: 6px;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .nh-ai-prediction .table-wrap { width: 100%; overflow-x: auto; }
+  .nh-ai-prediction .table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 15px;
+  }
+  .nh-ai-prediction .table th {
+    padding: 12px 13px;
+    background: #f6f8fb;
+    color: #344256;
+    font-size: 14px;
+    font-weight: 750;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--nh-border);
+  }
+  .nh-ai-prediction .table td {
+    padding: 13px;
+    color: #344256;
+    border-bottom: 1px solid var(--nh-line);
+    vertical-align: middle;
+  }
+  .nh-ai-prediction .table tbody tr:hover td { background: #fafbfd; }
+  .nh-ai-prediction .kpi-strip { gap: 12px; }
+  .nh-ai-prediction .kpi {
+    min-width: 0;
+    padding: 15px;
+    background: #f7f9fc;
+    border: 1px solid var(--nh-border);
+    border-radius: 7px;
+  }
+  .nh-ai-prediction .field label {
+    display: block;
+    margin-bottom: 7px;
+    color: #344256;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .nh-ai-prediction input, .nh-ai-prediction select, .nh-ai-prediction textarea {
+    max-width: 100%;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    color: #182536;
+    font: inherit;
+  }
+  .nh-ai-prediction button:focus-visible, .nh-ai-prediction input:focus-visible,
+  .nh-ai-prediction select:focus-visible, .nh-ai-prediction textarea:focus-visible {
+    outline: 3px solid rgb(53 108 174 / 22%);
+    outline-offset: 2px;
+  }
+  @media (max-width: 760px) {
+    .nh-ai-prediction .card { padding: 15px; }
+    .nh-ai-prediction .page-head h1, .nh-ai-prediction .pagehead h1,
+    .nh-ai-prediction .page-title { font-size: 27px; }
+    .nh-ai-prediction .grid { gap: 12px; }
+    .nh-ai-prediction .stat-row { font-size: 15px; }
+  }
+
+  .nh-ai-prediction .grid-3, .nh-ai-prediction .grid-2 { align-items: stretch; }
+  .nh-ai-prediction .grid-3 > *, .nh-ai-prediction .grid-2 > * { min-width: 0; }
+  .nh-ai-prediction .progress { min-height: 8px; border-radius: 5px; overflow: hidden; }
+  .nh-ai-prediction .table { min-width: 720px; }
+
+`}</style>
+
             <PageHead
                 title="AI prediction"
                 actions={
@@ -106,8 +297,10 @@ export default function AIPrediction() {
             <div className="grid grid-3">
                 <Card title="Prediction control">
                     <div className="notice info">
-                        Run a prediction cycle using the
-                        current network telemetry.
+                        Run an AI prediction cycle using the latest available network telemetry 
+                        to evaluate node conditions, identify potential faults, and determine 
+                        appropriate recovery actions. Each cycle processes an eligible node based 
+                        on its current state and the configured prediction strategy.
                     </div>
 
                     <div
@@ -140,7 +333,7 @@ export default function AIPrediction() {
                         </div>
 
                         <div className="stat-row">
-                            <span>Nodes analysed</span>
+                            <span>Registered nodes loaded</span>
 
                             <strong>
                                 {nodes.length}
@@ -192,7 +385,7 @@ export default function AIPrediction() {
                                 <span>Predicted node</span>
 
                                 <strong>
-                                    {predictionResult.nodeId}
+                                    {resultNodeId ?? "Not available"}
                                 </strong>
                             </div>
 
@@ -312,7 +505,7 @@ export default function AIPrediction() {
                                 <span>Node</span>
 
                                 <strong>
-                                    {predictionResult.nodeId}
+                                    {resultNodeId ?? "Not available"}
                                 </strong>
                             </div>
 
@@ -389,10 +582,10 @@ export default function AIPrediction() {
 
                             <tbody>
                             {nodes.map((node) => (
-                                <tr key={node.id}>
+                                <tr key={node.nodeId ?? node.id}>
                                     <td>
                                         <strong>
-                                            {node.id}
+                                            {node.nodeId ?? node.id}
                                         </strong>
                                     </td>
 
@@ -462,6 +655,6 @@ export default function AIPrediction() {
                     <Empty text="No nodes available" />
                 )}
             </Card>
-        </>
+        </div>
     );
 }

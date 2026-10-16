@@ -187,7 +187,183 @@ export default function Analytics() {
           : null;
 
   return (
-      <>
+      <div className="nh-page nh-analytics">
+<style>{`
+  .nh-analytics {
+    --nh-bg: #f4f6f9;
+    --nh-surface: #ffffff;
+    --nh-border: #dce3eb;
+    --nh-line: #e8edf3;
+    --nh-text: #182536;
+    --nh-muted: #526176;
+    --nh-blue: #356cae;
+    width: 100%;
+    min-width: 0;
+    color: var(--nh-text);
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .nh-analytics *, .nh-analytics *::before, .nh-analytics *::after { box-sizing: border-box; }
+  .nh-analytics .grid { gap: 16px; }
+  .nh-analytics .section-gap { margin-top: 18px; }
+  .nh-analytics .card {
+    min-width: 0;
+    padding: 19px;
+    background: var(--nh-surface);
+    border: 1px solid var(--nh-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
+  }
+  .nh-analytics .card-title, .nh-analytics .card h2, .nh-analytics .card h3 {
+    color: #1d2939;
+    font-size: 19px;
+    line-height: 1.4;
+    font-weight: 720;
+    letter-spacing: -.2px;
+  }
+  .nh-analytics .page-head, .nh-analytics .pagehead {
+    margin-bottom: 20px;
+  }
+  .nh-analytics .page-head h1, .nh-analytics .pagehead h1,
+  .nh-analytics .page-title {
+    color: #172335;
+    font-size: 30px;
+    line-height: 1.25;
+    font-weight: 750;
+    letter-spacing: -.55px;
+  }
+  .nh-analytics .muted, .nh-analytics .metric-label {
+    color: var(--nh-muted);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .nh-analytics .metric {
+    color: #172335;
+    font-size: clamp(29px, 2.2vw, 36px);
+    font-weight: 760;
+    line-height: 1.2;
+    letter-spacing: -.5px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .nh-analytics .stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    min-width: 0;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--nh-line);
+    color: var(--nh-muted);
+    font-size: 16px;
+    line-height: 1.45;
+  }
+  .nh-analytics .stat-row:last-child { border-bottom: 0; }
+  .nh-analytics .stat-row > span { min-width: 0; overflow-wrap: anywhere; }
+  .nh-analytics .stat-row strong {
+    color: #1d2939;
+    font-size: 16px;
+    font-weight: 720;
+    text-align: right;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .nh-analytics .btn {
+    min-height: 40px;
+    padding: 9px 14px;
+    border-radius: 6px;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .nh-analytics .btn.primary {
+    background: #285f9e;
+    border-color: #285f9e;
+    color: #fff;
+  }
+  .nh-analytics .notice {
+    padding: 13px 15px;
+    border-radius: 6px;
+    font-size: 15px;
+    line-height: 1.55;
+  }
+  .nh-analytics .table-wrap { width: 100%; overflow-x: auto; }
+  .nh-analytics .table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 15px;
+  }
+  .nh-analytics .table th {
+    padding: 12px 13px;
+    background: #f6f8fb;
+    color: #344256;
+    font-size: 14px;
+    font-weight: 750;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--nh-border);
+  }
+  .nh-analytics .table td {
+    padding: 13px;
+    color: #344256;
+    border-bottom: 1px solid var(--nh-line);
+    vertical-align: middle;
+  }
+  .nh-analytics .table tbody tr:hover td { background: #fafbfd; }
+  .nh-analytics .kpi-strip { gap: 12px; }
+  .nh-analytics .kpi {
+    min-width: 0;
+    padding: 15px;
+    background: #f7f9fc;
+    border: 1px solid var(--nh-border);
+    border-radius: 7px;
+  }
+  .nh-analytics .field label {
+    display: block;
+    margin-bottom: 7px;
+    color: #344256;
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .nh-analytics input, .nh-analytics select, .nh-analytics textarea {
+    max-width: 100%;
+    min-height: 42px;
+    padding: 10px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #fff;
+    color: #182536;
+    font: inherit;
+  }
+  .nh-analytics button:focus-visible, .nh-analytics input:focus-visible,
+  .nh-analytics select:focus-visible, .nh-analytics textarea:focus-visible {
+    outline: 3px solid rgb(53 108 174 / 22%);
+    outline-offset: 2px;
+  }
+  @media (max-width: 760px) {
+    .nh-analytics .card { padding: 15px; }
+    .nh-analytics .page-head h1, .nh-analytics .pagehead h1,
+    .nh-analytics .page-title { font-size: 27px; }
+    .nh-analytics .grid { gap: 12px; }
+    .nh-analytics .stat-row { font-size: 15px; }
+  }
+
+  .nh-analytics .chart { width: 100%; min-width: 0; min-height: 250px; }
+  .nh-analytics .grid-4 { align-items: stretch; }
+  .nh-analytics .grid-4 > * { min-width: 0; }
+  .nh-analytics .grid-4 .card { min-height: 150px; }
+  .nh-analytics .grid-2, .nh-analytics .grid-3 { align-items: stretch; }
+  .nh-analytics .grid-2 > *, .nh-analytics .grid-3 > * { min-width: 0; }
+  @media (max-width: 1000px) {
+    .nh-analytics .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 580px) {
+    .nh-analytics .grid-4 { grid-template-columns: minmax(0, 1fr); }
+  }
+
+`}</style>
+
         <PageHead title="Network analytics" />
 
         <div className="grid grid-4">
@@ -642,6 +818,6 @@ export default function Analytics() {
               require monitoring or recovery.
             </div>
         )}
-      </>
+      </div>
   );
 }

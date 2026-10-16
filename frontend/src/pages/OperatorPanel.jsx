@@ -88,16 +88,57 @@ const canonicalFault = (value) =>
     String(value ?? "")
         .trim()
         .toUpperCase()
-        .replaceAll(" ", "_");
+        .replace(/[\s-]+/g, "_");
 
-const isOperatorRepair = (incident) =>
-    OPERATOR_REPAIR_FAULTS.has(
-        canonicalFault(
-            incident?.faultType ??
-            incident?.actualFault ??
-            ""
-        )
-    );
+const AI_ONLY_FAULTS = new Set([
+    "NORMAL",
+    "LINK_FAILURE",
+    "ROUTE_FAILURE",
+    "CONGESTION",
+    "PACKET_LOSS",
+    "SIGNAL_LOSS",
+    "HIGH_CPU",
+    "HIGH_MEMORY",
+    "HIGH_LATENCY",
+    "HIGH_PACKET_LOSS",
+    "CHANNEL_CONGESTION",
+    "RADIO_INTERFERENCE",
+    "HIGH_THROUGHPUT",
+]);
+
+const getFaultType = (incident) => {
+    // Use the primary fault field first. Do not let a secondary/stale field
+    // override an explicit NORMAL or other AI-owned classification.
+    const candidates = [
+        incident?.faultType,
+        incident?.fault_type,
+        incident?.predictedFaultType,
+        incident?.predicted_fault_type,
+        incident?.actualFault,
+        incident?.actual_fault,
+    ];
+
+    return candidates
+        .map(canonicalFault)
+        .find(Boolean) ?? "NORMAL";
+};
+
+const isOperatorRepair = (incident) => {
+    const fault = getFaultType(incident);
+
+    // NORMAL is explicitly AI-only, even if stale incident metadata says
+    // "Operator Action" or operatorActionRequired=true.
+    if (AI_ONLY_FAULTS.has(fault)) {
+        return false;
+    }
+
+    return OPERATOR_REPAIR_FAULTS.has(fault);
+};
+
+const getRecoveryActionLabel = (incident) =>
+    isOperatorRepair(incident)
+        ? "Operator repair required"
+        : "AI self-healing";
 
 const isNodeIsolated = (
     incident,
@@ -136,6 +177,27 @@ const getSeverityStyle = (
     return {
         color: "#15803d",
     };
+};
+
+
+const getRepairErrorMessage = (error, nodeId) => {
+    const raw = String(error?.message ?? error ?? "").trim();
+    const normalized = raw.toLowerCase();
+
+    if (
+        normalized.includes("row was updated or deleted by another transaction") ||
+        normalized.includes("unsaved-value mapping was incorrect") ||
+        normalized.includes("staleobjectstate") ||
+        normalized.includes("objectoptimisticlockingfailure")
+    ) {
+        return `The backend could not save the repair for ${nodeId} because its node record is stale or was changed concurrently (Hibernate stale-row conflict). The panel will not mark this repair as successful. Refresh the node/incident state and retry. If this repeats, the backend repair transaction must load the current Node entity and update it within one transaction.`;
+    }
+
+    if (normalized.includes("failed to fetch") || normalized.includes("networkerror")) {
+        return "The repair service could not be reached. Check that the Spring Boot backend is running, then retry.";
+    }
+
+    return raw || `Repair failed for ${nodeId}. The node has not been marked as repaired.`;
 };
 
 export default function OperatorPanel() {
@@ -365,8 +427,7 @@ export default function OperatorPanel() {
             );
 
             setRepairError(
-                error?.message ||
-                `Repair failed for ${nodeId}.`
+                getRepairErrorMessage(error, nodeId)
             );
         } finally {
             setRepairing(false);
@@ -418,7 +479,7 @@ export default function OperatorPanel() {
                     }}
                     style={{
                         width:
-                            "min(560px, calc(100vw - 40px))",
+                            "min(680px, calc(100vw - 28px))",
                         maxHeight:
                             "calc(100vh - 40px)",
                         overflowY: "auto",
@@ -528,8 +589,7 @@ export default function OperatorPanel() {
               </span>
 
                             <strong>
-                                {confirm.faultType ||
-                                    "Network fault"}
+                                {getFaultType(confirm).replaceAll("_", " ")}
                             </strong>
                         </div>
 
@@ -641,6 +701,8 @@ export default function OperatorPanel() {
                                     style={{
                                         marginTop: 5,
                                         fontSize: 13,
+                                        lineHeight: 1.55,
+                                        overflowWrap: "anywhere",
                                     }}
                                 >
                                     {repairError}
@@ -716,6 +778,239 @@ export default function OperatorPanel() {
 
     return (
         <>
+            <style>{`
+                /* Operator Panel — independent, dashboard-matched styling */
+                .operator-panel-ui {
+                    --op-ink: #172b45;
+                    --op-muted: #64748b;
+                    --op-border: #dce4ee;
+                    --op-surface: #ffffff;
+                    --op-soft: #f7f9fc;
+                    width: 100%;
+                    min-width: 0;
+                    color: var(--op-ink);
+                    font-size: 15px;
+                    line-height: 1.5;
+                }
+
+                .operator-panel-ui .grid.grid-3 {
+                    display: grid;
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    align-items: stretch;
+                    gap: 16px;
+                    width: 100%;
+                    margin: 0 0 18px;
+                }
+
+                .operator-panel-ui .grid.grid-3 > *,
+                .operator-panel-ui .section-gap {
+                    min-width: 0;
+                    background: var(--op-surface);
+                    border: 1px solid var(--op-border);
+                    border-radius: 12px;
+                    box-shadow: 0 2px 7px rgba(15, 23, 42, 0.035);
+                }
+
+                .operator-panel-ui .grid.grid-3 > * {
+                    padding: 20px;
+                }
+
+                .operator-panel-ui .section-gap {
+                    margin-top: 0;
+                    padding: 20px;
+                }
+
+                .operator-panel-ui h1,
+                .operator-panel-ui h2,
+                .operator-panel-ui h3,
+                .operator-panel-ui h4 {
+                    color: var(--op-ink);
+                    line-height: 1.3;
+                }
+
+                .operator-panel-ui h2,
+                .operator-panel-ui h3 {
+                    font-size: 20px;
+                    font-weight: 750;
+                    letter-spacing: -0.025em;
+                }
+
+                .operator-panel-ui .stat-row {
+                    display: flex;
+                    align-items: flex-start;
+                    justify-content: space-between;
+                    gap: 14px;
+                    padding: 13px 0;
+                    border-bottom: 1px solid #e8edf3;
+                    color: #334155;
+                    font-size: 14px;
+                    line-height: 1.5;
+                }
+
+                .operator-panel-ui .stat-row:last-child {
+                    border-bottom: 0;
+                }
+
+                .operator-panel-ui .stat-row strong {
+                    color: var(--op-ink);
+                    font-size: 14px;
+                    font-weight: 700;
+                    overflow-wrap: anywhere;
+                    text-align: right;
+                }
+
+                .operator-panel-ui .notice {
+                    padding: 14px 15px;
+                    border-radius: 9px;
+                    font-size: 14px;
+                    line-height: 1.55;
+                }
+
+                .operator-panel-ui .notice.danger {
+                    border: 1px solid #f0caca;
+                    background: #fff7f7;
+                    color: #8f2929;
+                }
+
+                .operator-panel-ui .notice.success {
+                    border: 1px solid #cce7d5;
+                    background: #f3fbf6;
+                    color: #176b3a;
+                }
+
+                .operator-panel-ui .btn {
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 8px;
+                    min-height: 40px;
+                    padding: 9px 13px;
+                    border: 1px solid #d5deea;
+                    border-radius: 8px;
+                    background: #fff;
+                    color: #243b53;
+                    font-size: 14px;
+                    font-weight: 650;
+                    line-height: 1.3;
+                    transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+                }
+
+                .operator-panel-ui .btn:hover:not(:disabled) {
+                    background: #f5f8fc;
+                    border-color: #b9c8da;
+                }
+
+                .operator-panel-ui .btn.primary {
+                    background: #245fa8;
+                    border-color: #245fa8;
+                    color: #fff;
+                }
+
+                .operator-panel-ui .btn.primary:hover:not(:disabled) {
+                    background: #1d4f8e;
+                    border-color: #1d4f8e;
+                }
+
+                .operator-panel-ui .btn.danger {
+                    background: #fff;
+                    border-color: #efc5c5;
+                    color: #b42318;
+                }
+
+                .operator-panel-ui .btn:disabled {
+                    opacity: .6;
+                    cursor: not-allowed;
+                }
+
+                .operator-panel-ui .table-wrap {
+                    width: 100%;
+                    overflow-x: auto;
+                    border: 1px solid var(--op-border);
+                    border-radius: 9px;
+                }
+
+                .operator-panel-ui table.table {
+                    width: 100%;
+                    min-width: 760px;
+                    border-collapse: separate;
+                    border-spacing: 0;
+                    background: #fff;
+                    color: #334155;
+                    font-size: 14px;
+                }
+
+                .operator-panel-ui table.table thead th {
+                    padding: 14px 15px;
+                    background: #f5f7fb;
+                    border-bottom: 1px solid var(--op-border);
+                    color: #334155;
+                    font-size: 12px;
+                    font-weight: 750;
+                    letter-spacing: .045em;
+                    text-align: left;
+                    text-transform: uppercase;
+                    white-space: nowrap;
+                }
+
+                .operator-panel-ui table.table tbody td {
+                    padding: 15px;
+                    border-bottom: 1px solid #e9eef4;
+                    vertical-align: middle;
+                }
+
+                .operator-panel-ui table.table tbody tr:last-child td {
+                    border-bottom: 0;
+                }
+
+                .operator-panel-ui table.table tbody tr:hover {
+                    background: #f8fafd;
+                }
+
+                .operator-panel-ui table.table td strong {
+                    font-size: 14px;
+                }
+
+                .operator-panel-ui .spin {
+                    animation: operator-panel-spin 1s linear infinite;
+                }
+
+                @keyframes operator-panel-spin {
+                    to { transform: rotate(360deg); }
+                }
+
+                @media (max-width: 1100px) {
+                    .operator-panel-ui .grid.grid-3 {
+                        grid-template-columns: repeat(2, minmax(0, 1fr));
+                    }
+                }
+
+                @media (max-width: 700px) {
+                    .operator-panel-ui .grid.grid-3 {
+                        grid-template-columns: minmax(0, 1fr);
+                        gap: 12px;
+                    }
+
+                    .operator-panel-ui .grid.grid-3 > *,
+                    .operator-panel-ui .section-gap {
+                        padding: 15px;
+                    }
+
+                    .operator-panel-ui .stat-row {
+                        gap: 10px;
+                        font-size: 14px;
+                    }
+                }
+
+                @media (prefers-reduced-motion: reduce) {
+                    .operator-panel-ui .btn,
+                    .operator-panel-ui .spin {
+                        transition: none;
+                        animation: none;
+                    }
+                }
+            `}</style>
+
+            <div className="operator-panel-ui">
             <PageHead title="Operator panel" />
 
             <div className="grid grid-3">
@@ -761,7 +1056,7 @@ export default function OperatorPanel() {
                                                     incident
                                                 )}{" "}
                                                 ·{" "}
-                                                {incident.faultType ||
+                                                {getFaultType(incident).replaceAll("_", " ") ||
                                                     "Network fault"}
                                             </strong>
 
@@ -856,7 +1151,7 @@ export default function OperatorPanel() {
                                                     fontSize: 12,
                                                 }}
                                             >
-                                                {incident.faultType ||
+                                                {getFaultType(incident).replaceAll("_", " ") ||
                                                     "Network fault"}
                                             </div>
 
@@ -923,44 +1218,35 @@ export default function OperatorPanel() {
 
                 <Card title="Recovery priority">
                     <div className="stat-row">
-            <span>
-              Critical / isolated
-            </span>
-
-                        <strong
-                            style={{
-                                color: "#c83b3b",
-                            }}
-                        >
-                            High
+                        <span>Critical</span>
+                        <strong style={{ color: "#c83b3b" }}>
+                            {active.filter((incident) => {
+                                const node = nodes.find((item) =>
+                                    String(item?.nodeId ?? item?.id ?? "").trim() === getNodeId(incident)
+                                );
+                                return String(getSeverity(incident, node)).toLowerCase() === "critical" ||
+                                    isNodeIsolated(incident, node);
+                            }).length}
                         </strong>
                     </div>
 
                     <div className="stat-row">
-            <span>
-              Medium / connected
-            </span>
-
-                        <strong
-                            style={{
-                                color: "#b26b00",
-                            }}
-                        >
-                            Normal
+                        <span>Medium</span>
+                        <strong style={{ color: "#b26b00" }}>
+                            {active.filter((incident) => {
+                                const node = nodes.find((item) =>
+                                    String(item?.nodeId ?? item?.id ?? "").trim() === getNodeId(incident)
+                                );
+                                return !isNodeIsolated(incident, node) &&
+                                    String(getSeverity(incident, node)).toLowerCase() !== "critical";
+                            }).length}
                         </strong>
                     </div>
 
                     <div className="stat-row">
-            <span>
-              Recovered
-            </span>
-
-                        <strong
-                            style={{
-                                color: "#15803d",
-                            }}
-                        >
-                            Closed
+                        <span>Recovered incidents</span>
+                        <strong style={{ color: "#15803d" }}>
+                            {incidents.filter(isRecovered).length}
                         </strong>
                     </div>
                 </Card>
@@ -1036,7 +1322,7 @@ export default function OperatorPanel() {
                                             </td>
 
                                             <td>
-                                                {incident.faultType ||
+                                                {getFaultType(incident).replaceAll("_", " ") ||
                                                     "Network fault"}
                                             </td>
 
@@ -1069,8 +1355,9 @@ export default function OperatorPanel() {
                                             </td>
 
                                             <td>
-                                                {incident.status ||
-                                                    "Processing"}
+                                                {isOperatorRepair(incident)
+                                                    ? (incident.status || "Operator Action")
+                                                    : getRecoveryActionLabel(incident)}
                                             </td>
 
                                             <td>
@@ -1112,7 +1399,7 @@ export default function OperatorPanel() {
                                                                 "#1769d2",
                                                         }}
                                                     >
-                              AI processing
+                              {getRecoveryActionLabel(incident)}
                             </span>
                                                 )}
                                             </td>
@@ -1131,6 +1418,7 @@ export default function OperatorPanel() {
                     </table>
                 </div>
             </Card>
+            </div>
 
             {modal}
         </>

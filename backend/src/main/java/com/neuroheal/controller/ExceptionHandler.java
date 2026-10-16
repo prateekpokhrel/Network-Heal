@@ -1,8 +1,10 @@
 package com.neuroheal.controller;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -34,6 +36,25 @@ public class ExceptionHandler {
                 "Application Error",
                 e
         );
+    }
+
+    @org.springframework.web.bind.annotation.ExceptionHandler(
+            ResponseStatusException.class
+    )
+    public ResponseEntity<Map<String, Object>> handlerResponseStatus(
+            ResponseStatusException e
+    ) {
+        HttpStatusCode status = e.getStatusCode();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("status", status.value());
+        body.put("error", status.toString());
+        body.put(
+                "message",
+                e.getReason() != null ? e.getReason() : e.getMessage()
+        );
+
+        return ResponseEntity.status(status).body(body);
     }
 
     @org.springframework.web.bind.annotation.ExceptionHandler(

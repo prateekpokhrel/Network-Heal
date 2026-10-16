@@ -23,14 +23,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.Comparator;
-import java.util.Set;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
@@ -51,6 +52,13 @@ public class SimulationService {
             new Object();
 
     private final AtomicInteger faultSequence =
+            new AtomicInteger(0);
+
+    /*
+     * Select a different eligible node on successive prediction requests.
+     * This prevents a high-risk node from monopolizing every prediction cycle.
+     */
+    private final AtomicInteger predictionCursor =
             new AtomicInteger(0);
 
     /*
@@ -92,6 +100,8 @@ public class SimulationService {
 
             try {
 
+                network.seed();
+
                 network.telemetryTick();
 
                 broadcast();
@@ -121,12 +131,18 @@ public class SimulationService {
 
             try {
 
+                network.seed();
+
                 List<Node> candidates =
                         nodes.findAll()
                                 .stream()
                                 .filter(
                                         node ->
                                                 node.getNodeId() != null
+                                                        &&
+                                                        !"N01".equalsIgnoreCase(
+                                                                node.getNodeId()
+                                                        )
                                                         &&
                                                         node.getStatus()
                                                                 == NodeStatus.ACTIVE
@@ -250,6 +266,51 @@ public class SimulationService {
 
                 broadcast();
             }
+        }
+    }
+
+    @Scheduled(
+            fixedDelayString = "${app.recovery.retry-ms:15000}",
+            initialDelayString = "${app.recovery.retry-initial-ms:10000}"
+    )
+    public void retryFailedAiRecoveries() {
+        /*
+         * Recover every still-open AI-owned incident, not only incidents whose
+         * healthVerification happens to equal FAILED. Older records can have a
+         * null verification field or a legacy status, leaving an isolated node
+         * such as N5 stuck forever. Fault ownership is decided from both the
+         * predicted and simulator ground-truth fault so physical failures are
+         * never auto-repaired by this retry job.
+         */
+        List<String> retryableIncidentIds =
+                incidents.findAllByOrderByCreatedAtDesc()
+                        .stream()
+                        .filter(incident -> incident != null)
+                        .filter(incident -> incident.getIncidentId() != null
+                                && !incident.getIncidentId().isBlank())
+                        .filter(incident -> !"Recovered".equalsIgnoreCase(incident.getStatus()))
+                        .filter(incident ->
+                                !requiresOperatorRepair(incident.getFaultType())
+                                        && !requiresOperatorRepair(incident.getActualFault()))
+                        .filter(incident -> {
+                            Node node = incident.getNode();
+                            boolean incidentFailed = "FAILED".equalsIgnoreCase(
+                                    incident.getHealthVerification());
+                            boolean legacyOrStuckStatus =
+                                    !"AI Recovery".equalsIgnoreCase(incident.getStatus());
+                            boolean nodeNotReintegrated = node != null && (
+                                    node.getStatus() != NodeStatus.ACTIVE
+                                            || Boolean.TRUE.equals(node.getIsolated())
+                                            || node.getHealth() != HealthStatus.HEALTHY);
+                            return incidentFailed || legacyOrStuckStatus || nodeNotReintegrated;
+                        })
+                        .map(Incident::getIncidentId)
+                        .distinct()
+                        .limit(10)
+                        .toList();
+
+        for (String incidentId : retryableIncidentIds) {
+            safeRecover(incidentId, "AI");
         }
     }
 
@@ -491,18 +552,62 @@ public class SimulationService {
         );
     }
 
-    public PredictionResponse predict() {
+    /*
+     * Recovery ownership policy:
+     * only these physical/battery faults require operator intervention.
+     * NORMAL and every other software-recoverable network fault use AI
+     * self-healing, regardless of contradictory model decision metadata.
+     */
+    private static final Set<String> OPERATOR_REPAIR_FAULTS = Set.of(
+            "LOW_BATTERY",
+            "BATTERY_DEGRADATION",
+            "BATTERY_HARDWARE_DEGRADATION",
+            "NODE_FAILURE"
+    );
 
-        if (nodes.count() == 0) {
+    private String canonicalFault(String faultType) {
+        return faultType == null
+                ? "NORMAL"
+                : faultType.trim()
+                  .toUpperCase()
+                  .replaceAll("[\\s-]+", "_");
+    }
+
+    private boolean requiresOperatorRepair(String faultType) {
+        return OPERATOR_REPAIR_FAULTS.contains(
+                canonicalFault(faultType)
+        );
+    }
+
+    private PredictionResponse responseFromIncident(Incident incident) {
+        Node incidentNode = incident.getNode();
+
+        if (incidentNode == null || incidentNode.getNodeId() == null) {
             throw new IllegalStateException(
-                    "No nodes exist. Create nodes from the Live Network UI before starting AI prediction."
+                    "Existing incident has no associated node ID."
             );
         }
+
+        return new PredictionResponse(
+                incident.getIncidentId(),
+                incidentNode.getNodeId(),
+                incident.getFaultType(),
+                incident.getSeverity(),
+                Boolean.TRUE.equals(incident.getAiCanHeal()),
+                incident.getPriority(),
+                incident.getPredictionProbability(),
+                incident.getStatus()
+        );
+    }
+
+    public PredictionResponse predict() {
 
         AiPredictionRequest request;
         String nodeId;
 
         synchronized (nodeOperationLock) {
+
+            network.seed();
 
             List<Node> candidates =
                     nodes.findAll()
@@ -510,6 +615,10 @@ public class SimulationService {
                             .filter(
                                     node ->
                                             node.getNodeId() != null
+                                                    &&
+                                                    !"N01".equalsIgnoreCase(
+                                                            node.getNodeId()
+                                                    )
                             )
                             .filter(
                                     node ->
@@ -529,22 +638,48 @@ public class SimulationService {
                             .toList();
 
             if (candidates.isEmpty()) {
+                /*
+                 * Do not return an old incident as if it were a fresh
+                 * prediction. That made the UI appear stuck on the same node
+                 * when every other node was ineligible or already recovering.
+                 * The controller should translate this condition to HTTP 409.
+                 */
+                long registeredNodes = nodes.count();
+                long activeNodes = nodes.findAll().stream()
+                        .filter(node -> node.getStatus() == NodeStatus.ACTIVE)
+                        .count();
 
                 throw new IllegalStateException(
-                        "No node available for AI prediction"
+                        "No eligible node available for AI prediction. " +
+                                "Registered nodes=" + registeredNodes +
+                                ", active nodes=" + activeNodes +
+                                ". Nodes with open incidents, isolated nodes, inactive " +
+                                "nodes, and gateway N01 are excluded."
                 );
             }
 
-            Node node =
+            /*
+             * Stable sort + round-robin cursor: each request advances to the
+             * next eligible database node rather than always selecting the
+             * highest-risk node. Eligibility still excludes nodes with an
+             * unresolved incident to prevent duplicate incident creation.
+             */
+            List<Node> orderedCandidates =
                     candidates.stream()
-                            .max(
-                                    Comparator.comparingDouble(
-                                            this::predictionPriority
+                            .sorted(
+                                    Comparator.comparing(
+                                            (Node candidate) -> candidate.getNodeId().toUpperCase()
                                     )
                             )
-                            .orElse(
-                                    candidates.get(0)
-                            );
+                            .toList();
+
+            int candidateIndex =
+                    Math.floorMod(
+                            predictionCursor.getAndIncrement(),
+                            orderedCandidates.size()
+                    );
+
+            Node node = orderedCandidates.get(candidateIndex);
 
             nodeId =
                     node.getNodeId();
@@ -814,6 +949,10 @@ public class SimulationService {
                                                                 targetNodeId
                                                         )
                                                 &&
+                                                !"N01".equalsIgnoreCase(
+                                                        node.getNodeId()
+                                                )
+                                                &&
                                                 node.getStatus()
                                                         == NodeStatus.ACTIVE
                                                 &&
@@ -924,27 +1063,15 @@ public class SimulationService {
                         throughputSignal * 1.7;
     }
 
-    private boolean hasOpenIncident(
-            String nodeId
-    ) {
+    private boolean hasOpenIncident(String nodeId) {
+        if (nodeId == null || nodeId.isBlank()) {
+            return false;
+        }
 
         return incidents
-                .findAllByOrderByCreatedAtDesc()
-                .stream()
-                .anyMatch(
-                        incident ->
-                                incident.getNode() != null
-                                        &&
-                                        incident.getNode()
-                                                .getNodeId()
-                                                .equalsIgnoreCase(
-                                                        nodeId
-                                                )
-                                        &&
-                                        !"Recovered"
-                                                .equalsIgnoreCase(
-                                                        incident.getStatus()
-                                                )
+                .existsByNode_NodeIdIgnoreCaseAndStatusNotIgnoreCase(
+                        nodeId,
+                        "Recovered"
                 );
     }
 
@@ -994,54 +1121,34 @@ public class SimulationService {
          * Severity describes how serious the fault is.
          * Recovery decision describes who should handle it.
          */
-        boolean aiRecoverable =
-                prediction.aiCanHeal()
-                        &&
-                        prediction.aiRecoveryAvailable()
-                        &&
-                        "AI Recoverable".equalsIgnoreCase(
-                                prediction.recoveryDecision()
-                        );
-
-        boolean operatorRequired =
-                prediction.operatorActionRequired()
-                        ||
-                        !aiRecoverable;
+        String normalizedFault =
+                canonicalFault(prediction.faultType());
 
         /*
-         * During virtual fault injection, injectedFaults is the simulator
-         * ground truth. Use it to keep the demo deterministic even when a
-         * trained classifier maps a synthetic telemetry signature to a
-         * neighbouring class. In production requests this map is empty,
-         * so the AI prediction remains authoritative.
+         * Recovery ownership is an explicit application policy.
+         * NORMAL is AI-only. Only the four listed hardware/battery faults
+         * are assigned to the operator. Do not let conflicting model flags
+         * turn NORMAL or software faults into manual-repair incidents.
          */
-        String effectiveFault =
-                injectedFaults.get(nodeId);
+        boolean operatorRequired =
+                requiresOperatorRepair(normalizedFault);
 
-        if (effectiveFault == null || effectiveFault.isBlank()) {
-            effectiveFault = prediction.faultType();
-        } else {
-            effectiveFault = canonicalFault(effectiveFault);
-        }
-
-        boolean effectiveOperatorFault =
-                isOperatorRepairFault(effectiveFault);
-
-        aiRecoverable = !effectiveOperatorFault
-                && !"NORMAL".equalsIgnoreCase(effectiveFault);
-
-        operatorRequired = effectiveOperatorFault;
+        boolean aiRecoverable =
+                !operatorRequired;
 
         /*
          * Isolation is an execution/state decision, not the same thing
          * as recoverability. AI reroute can keep the node active.
          */
-        // All non-normal faults are detached from the live topology
-        // before recovery. This gives the routing layer a clean target
-        // to bypass. Normal nodes are never isolated.
+        // Critical faults are visibly isolated while recovery runs; ownership
+        // still follows the explicit fault policy, so critical AI faults remain
+        // scheduled for AI recovery rather than operator repair.
         boolean isolateNode =
-                effectiveFault != null
-                        && !"NORMAL".equalsIgnoreCase(effectiveFault);
+                critical
+                        || "NODE_FAILURE".equals(normalizedFault)
+                        || "ISOLATE_NODE".equalsIgnoreCase(
+                        prediction.recommendedAction()
+                );
 
         Incident incident =
                 new Incident();
@@ -1059,7 +1166,7 @@ public class SimulationService {
         );
 
         incident.setFaultType(
-                effectiveFault
+                prediction.faultType()
         );
 
         incident.setAiCanHeal(
@@ -1212,7 +1319,7 @@ public class SimulationService {
                         + " fault predicted on "
                         + nodeId
                         + " as "
-                        + effectiveFault
+                        + prediction.faultType()
                         + " | "
                         + prediction.recoveryDecision(),
                 critical
@@ -1248,7 +1355,7 @@ public class SimulationService {
                     "Operator intervention required for "
                             + nodeId
                             + " | fault="
-                            + effectiveFault
+                            + prediction.faultType()
                             + " | recoverability="
                             + prediction.recoverabilityScore(),
                     "warning"
@@ -1260,7 +1367,7 @@ public class SimulationService {
         return new PredictionResponse(
                 incidentId,
                 nodeId,
-                effectiveFault,
+                prediction.faultType(),
                 prediction.severity(),
                 aiRecoverable,
                 incident.getPriority(),
@@ -1301,55 +1408,6 @@ public class SimulationService {
     }
 
 
-    private static final Set<String> OPERATOR_REPAIR_FAULTS = Set.of(
-            "LOW_BATTERY",
-            "BATTERY_DEGRADATION",
-            "BATTERY_HARDWARE_DEGRADATION",
-            "NODE_FAILURE"
-    );
-
-    private static String canonicalFault(String fault) {
-        if (fault == null) {
-            return "";
-        }
-
-        /*
-         * Fault names can arrive from the Python AI service, simulator,
-         * database, or frontend in different formats, for example:
-         *
-         *   Low battery
-         *   LOW BATTERY
-         *   LOW_BATTERY
-         *   Low-Battery
-         *
-         * Recovery ownership must never depend on which spelling was used.
-         * Normalize whitespace/hyphens to underscores before applying the
-         * semantic aliases below.
-         */
-        String value = fault
-                .trim()
-                .toUpperCase()
-                .replaceAll("[\\s-]+", "_")
-                .replaceAll("_+", "_");
-
-        return switch (value) {
-            case "CHANNEL_CONGESTION" -> "CONGESTION";
-            case "HIGH_PACKET_LOSS" -> "PACKET_LOSS";
-            case "RADIO_INTERFERENCE" -> "SIGNAL_LOSS";
-            case "LOW_BATTERY" -> "LOW_BATTERY";
-            case "BATTERY_DEGRADATION" -> "BATTERY_DEGRADATION";
-            case "BATTERY_HARDWARE_DEGRADATION" -> "BATTERY_HARDWARE_DEGRADATION";
-            case "NODE_FAILURE" -> "NODE_FAILURE";
-            default -> value;
-        };
-    }
-
-    private static boolean isOperatorRepairFault(String fault) {
-        return OPERATOR_REPAIR_FAULTS.contains(
-                canonicalFault(fault)
-        );
-    }
-
     /**
      * Operator repair endpoint.
      *
@@ -1358,7 +1416,6 @@ public class SimulationService {
      * - Always reload the current incident/node inside a fresh transaction.
      * - Retry optimistic-lock conflicts caused by an adjacent telemetry tick.
      */
-    @Transactional
     public HistoryResponse repair(
             String nodeId
     ) {
@@ -1374,221 +1431,128 @@ public class SimulationService {
             RuntimeException lastFailure = null;
 
             for (int attempt = 1; attempt <= 3; attempt++) {
+                AtomicBoolean repairVerified = new AtomicBoolean(false);
 
                 try {
+
                     HistoryResponse response =
-                            transactionTemplate.execute(status -> {
+                            transactionTemplate.execute(
+                                    status -> {
 
-                                /*
-                                 * IMPORTANT:
-                                 * Operator repair is a physical NODE operation,
-                                 * not a single-incident operation.
-                                 *
-                                 * We intentionally do NOT call recoverInternal()
-                                 * here. recoverInternal() also broadcasts and is
-                                 * used by the scheduled AI recovery path. Calling
-                                 * it repeatedly from the operator transaction can
-                                 * leave the persistence context with stale entity
-                                 * state when several incidents exist for one node.
-                                 *
-                                 * Instead, this transaction makes the database
-                                 * authoritative in one atomic operation:
-                                 *   1. Load the node from DB.
-                                 *   2. Find every active operator-owned incident.
-                                 *   3. Restore the physical node.
-                                 *   4. Mark every operator incident Recovered.
-                                 *   5. Save/flush everything before returning.
-                                 */
+                                        Incident incident =
+                                                incidents
+                                                        .findAllByOrderByCreatedAtDesc()
+                                                        .stream()
+                                                        .filter(
+                                                                item ->
+                                                                        item != null
+                                                                                &&
+                                                                                item.getNode() != null
+                                                                                &&
+                                                                                nodeId.equalsIgnoreCase(
+                                                                                        item.getNode()
+                                                                                                .getNodeId()
+                                                                                )
+                                                                                &&
+                                                                                !"Recovered"
+                                                                                        .equalsIgnoreCase(
+                                                                                                item.getStatus()
+                                                                                        )
+                                                        )
+                                                        .findFirst()
+                                                        .orElseThrow(
+                                                                () ->
+                                                                        new IllegalArgumentException(
+                                                                                "No active repair incident for "
+                                                                                        + nodeId
+                                                                        )
+                                                        );
 
-                                Node node =
-                                        nodes.findByNodeId(nodeId.trim())
-                                                .orElseThrow(
-                                                        () ->
-                                                                new IllegalArgumentException(
-                                                                        "Node not found: " + nodeId
-                                                                )
-                                                );
+                                        String incidentId =
+                                                incident.getIncidentId();
 
-                                List<Incident> activeNodeIncidents =
-                                        incidents
-                                                .findAllByOrderByCreatedAtDesc()
-                                                .stream()
-                                                .filter(
-                                                        item ->
-                                                                item != null
-                                                                        && item.getNode() != null
-                                                                        && node.getNodeId() != null
-                                                                        && node.getNodeId().equalsIgnoreCase(
-                                                                        item.getNode().getNodeId()
-                                                                )
-                                                                        && !"Recovered".equalsIgnoreCase(
-                                                                        item.getStatus()
-                                                                )
-                                                )
-                                                .toList();
+                                        if (incidentId == null
+                                                || incidentId.isBlank()) {
 
-                                List<Incident> operatorIncidents =
-                                        activeNodeIncidents
-                                                .stream()
-                                                .filter(
-                                                        item ->
-                                                                isOperatorRepairFault(
-                                                                        item.getFaultType()
-                                                                )
-                                                                        || isOperatorRepairFault(
-                                                                        item.getActualFault()
-                                                                )
-                                                )
-                                                .toList();
+                                            throw new IllegalStateException(
+                                                    "Active incident has no incident ID."
+                                            );
+                                        }
 
-                                if (operatorIncidents.isEmpty()) {
-                                    if (!activeNodeIncidents.isEmpty()) {
-                                        Incident active =
-                                                activeNodeIncidents.get(0);
+                                        String predictedFault = canonicalFault(incident.getFaultType());
+                                        String actualFault = canonicalFault(incident.getActualFault());
 
-                                        throw new IllegalArgumentException(
-                                                "Fault "
-                                                        + canonicalFault(active.getFaultType())
-                                                        + " is AI self-healing and cannot be repaired from the operator panel."
+                                        if (!requiresOperatorRepair(predictedFault)
+                                                && !requiresOperatorRepair(actualFault)) {
+                                            throw new IllegalStateException(
+                                                    "Operator repair is not permitted for fault "
+                                                            + predictedFault
+                                                            + ". AI self-healing is required."
+                                            );
+                                        }
+
+                                        /*
+                                         * recoverInternal reloads the incident
+                                         * inside this same fresh transaction.
+                                         */
+                                        /*
+                                         * Run recovery inside this transaction after
+                                         * reloading the incident. recoverInternal()
+                                         * must not be invoked directly by controllers.
+                                         */
+                                        recoverInternal(
+                                                incidentId,
+                                                "Operator"
                                         );
+
+                                        Incident refreshed =
+                                                incidents
+                                                        .findByIncidentId(
+                                                                incidentId
+                                                        )
+                                                        .orElseThrow(
+                                                                () ->
+                                                                        new IllegalStateException(
+                                                                                "Repaired incident could not be reloaded."
+                                                                        )
+                                                        );
+
+                                        /*
+                                         * Return the persisted outcome from this
+                                         * transaction. If verification failed,
+                                         * commit the explicit failed/open incident
+                                         * state rather than rolling back the physical
+                                         * repair attempt; the caller checks the result
+                                         * after the transaction has committed.
+                                         */
+                                        repairVerified.set(
+                                                "Recovered".equalsIgnoreCase(refreshed.getStatus())
+                                                        && "PASSED".equalsIgnoreCase(refreshed.getHealthVerification())
+                                                        && "REINTEGRATED".equalsIgnoreCase(refreshed.getReintegrationResult())
+                                        );
+                                        return history(refreshed);
                                     }
-
-                                    throw new IllegalArgumentException(
-                                            "No active operator repair incident for " + nodeId
-                                    );
-                                }
-
-                                /*
-                                 * Determine whether this is a battery-related
-                                 * physical repair or a complete node failure.
-                                 */
-                                boolean batteryRepair =
-                                        operatorIncidents
-                                                .stream()
-                                                .anyMatch(
-                                                        item ->
-                                                                canonicalFault(
-                                                                        item.getFaultType()
-                                                                ).contains("BATTERY")
-                                                                        || canonicalFault(
-                                                                        item.getActualFault()
-                                                                ).contains("BATTERY")
-                                                );
-
-                                boolean nodeFailureRepair =
-                                        operatorIncidents
-                                                .stream()
-                                                .anyMatch(
-                                                        item ->
-                                                                "NODE_FAILURE".equals(
-                                                                        canonicalFault(
-                                                                                item.getFaultType()
-                                                                        )
-                                                                )
-                                                                        || "NODE_FAILURE".equals(
-                                                                        canonicalFault(
-                                                                                item.getActualFault()
-                                                                        )
-                                                                )
-                                                );
-
-                                /*
-                                 * ================================
-                                 * PHYSICAL NODE RESTORATION
-                                 * ================================
-                                 */
-
-                                if (batteryRepair || nodeFailureRepair) {
-                                    node.setBattery(100.0);
-                                }
-
-                                if (nodeFailureRepair) {
-                                    node.setCpu(20.0);
-                                    node.setThroughput(78.0);
-                                }
-
-                                node.setRisk(5.0);
-                                node.setStatus(NodeStatus.ACTIVE);
-                                node.setIsolated(false);
-                                node.setHealth(HealthStatus.HEALTHY);
-                                node.setAiCanHeal(null);
-                                node.setPredictionProbability(null);
-                                node.setFaultType(null);
-                                node.setFaultSeverity(null);
-                                node.touch();
-
-                                nodes.saveAndFlush(node);
-
-                                /*
-                                 * ================================
-                                 * DATABASE INCIDENT RESTORATION
-                                 * ================================
-                                 *
-                                 * Every active operator incident for this physical
-                                 * node is closed here. This is the part that makes
-                                 * the repair survive a browser refresh.
-                                 */
-
-                                Instant repairedAt = Instant.now();
-
-                                for (Incident incident : operatorIncidents) {
-
-                                    incident.setStatus("Recovered");
-                                    incident.setIsolated(false);
-                                    incident.setRecoveredAt(repairedAt);
-                                    incident.setRepairedBy("Operator");
-                                    incident.setRecoveryResult("Operator Repair");
-                                    incident.setHealthVerification("PASSED");
-                                    incident.setReintegrationResult("REINTEGRATED");
-
-                                    RecoveryEvent event =
-                                            new RecoveryEvent();
-
-                                    event.setEventId(
-                                            "REC-"
-                                                    + UUID.randomUUID()
-                                                    .toString()
-                                                    .substring(0, 8)
-                                                    .toUpperCase()
-                                    );
-                                    event.setNode(node);
-                                    event.setIncident(incident);
-                                    event.setAction("Operator Repair");
-                                    event.setResult("Recovered");
-                                    event.setSeverity(incident.getSeverity());
-                                    event.setActor("Operator");
-                                    event.setHealthVerification("PASSED");
-                                    event.setReintegrationResult("REINTEGRATED");
-
-                                    recoveries.save(event);
-                                }
-
-                                incidents.saveAllAndFlush(operatorIncidents);
-
-                                /*
-                                 * Remove the simulator's in-memory fault marker too.
-                                 * Otherwise the next telemetry/injection cycle can
-                                 * continue treating the repaired node as faulty.
-                                 */
-                                injectedFaults.remove(node.getNodeId());
-
-                                Incident repaired =
-                                        operatorIncidents.get(0);
-
-                                return history(repaired);
-                            });
+                            );
 
                     if (response == null) {
                         throw new IllegalStateException(
-                                "Operator repair completed without a database response."
+                                "Operator repair completed without a response."
                         );
                     }
 
                     /*
-                     * Broadcast ONLY after the transaction has committed.
-                     * The UI therefore receives the committed state rather than
-                     * a pre-commit entity snapshot.
+                     * Check the committed result outside the transaction. This
+                     * preserves the persisted verification result while ensuring
+                     * the frontend never treats an unverified repair as success.
                      */
+                    if (!repairVerified.get()) {
+                        broadcast();
+                        throw new IllegalStateException(
+                                "Repair verification failed for " + nodeId
+                                        + ". The incident remains open; check battery, CPU, throughput, and node state."
+                        );
+                    }
+
                     broadcast();
 
                     return response;
@@ -1600,6 +1564,13 @@ public class SimulationService {
                 ) {
 
                     lastFailure = error;
+
+                    /*
+                     * The transaction has already been rolled back by
+                     * TransactionTemplate. The shared node lock also
+                     * prevents our own scheduled telemetry/recovery work
+                     * from running concurrently.
+                     */
                     Thread.yield();
                 }
             }
@@ -1612,6 +1583,7 @@ public class SimulationService {
             );
         }
     }
+
 
     public void recoverInternal(
             String incidentId,
@@ -1646,23 +1618,12 @@ public class SimulationService {
             );
         }
 
-        /*
-         * Always use the same canonical representation used by the operator
-         * ownership check. This is critical for values such as "Low battery"
-         * returned by the AI service.
-         */
-        String predictedFault =
-                canonicalFault(
-                        incident.getFaultType()
-                );
-
-        String actualFault =
-                canonicalFault(
-                        incident.getActualFault()
-                );
-
-        String combinedFault =
-                predictedFault + " " + actualFault;
+        // Normalize both labels before applying recovery rules. Model labels
+        // can arrive as "NODE FAILURE", "Node-Failure", or "NODE_FAILURE".
+        // All must map to the same deterministic recovery policy.
+        String predictedFault = canonicalFault(incident.getFaultType());
+        String actualFault = canonicalFault(incident.getActualFault());
+        String combinedFault = predictedFault + " " + actualFault;
 
         /*
          * Physical repair is only performed by the operator.
@@ -1670,201 +1631,111 @@ public class SimulationService {
         boolean operatorPhysicalRepair =
                 "Operator".equalsIgnoreCase(actor)
                         && (
-                        combinedFault.contains(
-                                "NODE_FAILURE"
-                        )
-                                ||
-                                combinedFault.contains(
-                                        "BATTERY_HARDWARE_DEGRADATION"
-                                )
-                                ||
-                                combinedFault.contains(
-                                        "BATTERY_DEGRADATION"
-                                )
-                                ||
-                                combinedFault.contains(
-                                        "LOW_BATTERY"
-                                )
+                        requiresOperatorRepair(predictedFault)
+                                || requiresOperatorRepair(actualFault)
                 );
 
         /*
-         * Operator repair restores battery health to 100%.
-         * LOW_BATTERY is operator-owned in NeuroHeal.
+         * Deterministic operator repair for physical/battery incidents.
+         *
+         * The UI screenshots showed LOW_BATTERY incidents with battery already
+         * at 100% but CPU still at 87-91%. The old code only reset CPU when the
+         * fault label itself contained CPU/MEMORY, so verification (<80% CPU)
+         * failed even after the battery was restored. An operator-confirmed
+         * physical repair must restore the simulated node's operating values
+         * before verification, independent of which metric was also degraded.
+         *
+         * AI recovery never receives this physical reset.
          */
-        if (
-                operatorPhysicalRepair
-                        &&
-                        (
-                                combinedFault.contains("BATTERY")
-                                        ||
-                                        combinedFault.contains("POWER")
-                        )
-        ) {
-            node.setBattery(100.0);
+        if (operatorPhysicalRepair) {
+            if (combinedFault.contains("BATTERY")
+                    || combinedFault.contains("POWER")
+                    || combinedFault.contains("NODE_FAILURE")) {
+                node.setBattery(100.0);
+            }
+
+            // Release the simulated workload/failed-node condition after
+            // the operator confirms physical repair.
+            node.setCpu(20.0);
+            node.setThroughput(78.0);
+        } else {
+            // AI recovery is limited to software/network remediation.
+            if (combinedFault.contains("CPU")
+                    || combinedFault.contains("MEMORY")
+                    || combinedFault.contains("NORMAL")) {
+                node.setCpu(20.0);
+                node.setThroughput(78.0);
+            }
+
+            if (combinedFault.contains("LINK")
+                    || combinedFault.contains("ROUTE")
+                    || combinedFault.contains("PACKET")
+                    || combinedFault.contains("LATENCY")
+                    || combinedFault.contains("SIGNAL")
+                    || combinedFault.contains("CONGESTION")
+                    || combinedFault.contains("THROUGHPUT")) {
+                node.setThroughput(78.0);
+            }
         }
 
         /*
-         * AI can restore software/resource conditions.
+         * Persist repaired resource values before verification.
+         * Keep a previously isolated node isolated until verification passes.
          */
-        if (
-                combinedFault.contains("CPU")
-                        ||
-                        combinedFault.contains("MEMORY")
-        ) {
-            node.setCpu(20.0);
-        }
-
-        if (
-                combinedFault.contains("LINK")
-                        ||
-                        combinedFault.contains("ROUTE")
-                        ||
-                        combinedFault.contains("PACKET")
-                        ||
-                        combinedFault.contains("LATENCY")
-                        ||
-                        combinedFault.contains("SIGNAL")
-                        ||
-                        combinedFault.contains("CONGESTION")
-                        ||
-                        combinedFault.contains("THROUGHPUT")
-        ) {
-            node.setThroughput(78.0);
-        }
-
-        /*
-         * Physical node failure requires operator repair,
-         * but restoration occurs after operator action.
-         */
-        if (combinedFault.contains("NODE_FAILURE")) {
-            node.setBattery(100.0);
-            node.setCpu(20.0);
-            node.setThroughput(78.0);
-        }
-
         node.setRisk(5.0);
-        node.setStatus(NodeStatus.ACTIVE);
-        node.setIsolated(false);
-
-        node.setHealth(
-                HealthStatus.HEALTHY
-        );
-
-        node.setAiCanHeal(
-                null
-        );
-
-        node.setPredictionProbability(
-                null
-        );
-
-        node.setFaultType(
-                null
-        );
-
-        node.setFaultSeverity(
-                null
-        );
-
         node.touch();
-
-        nodes.saveAndFlush(
-                node
-        );
+        nodes.saveAndFlush(node);
 
         boolean healthVerified;
 
-        if (
-                "AI".equalsIgnoreCase(actor)
-                        &&
-                        "LOW_BATTERY".equalsIgnoreCase(
-                                predictedFault
-                        )
-        ) {
-
-            /*
-             * Network has recovered, but the battery remains low.
-             */
+        if ("AI".equalsIgnoreCase(actor)) {
             healthVerified =
-                    node.getStatus() == NodeStatus.ACTIVE
-                            &&
-                            !Boolean.TRUE.equals(
-                                    node.getIsolated()
-                            )
-                            &&
-                            safe(
-                                    node.getThroughput(),
-                                    0.0
-                            ) >= 50.0;
-
-        } else if ("AI".equalsIgnoreCase(actor)) {
-
-            healthVerified =
-                    node.getStatus() == NodeStatus.ACTIVE
-                            &&
-                            !Boolean.TRUE.equals(
-                                    node.getIsolated()
-                            )
-                            &&
-                            safe(
-                                    node.getCpu(),
-                                    100.0
-                            ) < 85.0
-                            &&
-                            safe(
-                                    node.getThroughput(),
-                                    0.0
-                            ) >= 50.0;
-
+                    safe(node.getCpu(), 100.0) < 85.0
+                            && safe(node.getThroughput(), 0.0) >= 50.0;
         } else {
-
-            /*
-             * Operator repair requires physical node resources
-             * to be restored.
-             */
             healthVerified =
-                    node.getStatus() == NodeStatus.ACTIVE
-                            &&
-                            !Boolean.TRUE.equals(
-                                    node.getIsolated()
-                            )
-                            &&
-                            safe(
-                                    node.getBattery(),
-                                    0.0
-                            ) >= 80.0
-                            &&
-                            safe(
-                                    node.getCpu(),
-                                    100.0
-                            ) < 80.0
-                            &&
-                            safe(
-                                    node.getThroughput(),
-                                    0.0
-                            ) >= 50.0;
+                    safe(node.getBattery(), 0.0) >= 80.0
+                            && safe(node.getCpu(), 100.0) < 80.0
+                            && safe(node.getThroughput(), 0.0) >= 50.0;
         }
 
         if (!healthVerified) {
-
-            incident.setHealthVerification(
-                    "FAILED"
+            incident.setHealthVerification("FAILED");
+            incident.setStatus(
+                    "Operator".equalsIgnoreCase(actor)
+                            ? "Operator Action"
+                            : "AI Recovery"
             );
-
-            incidents.saveAndFlush(
-                    incident
-            );
+            incidents.saveAndFlush(incident);
 
             network.log(
                     "Health verification failed for "
-                            + node.getNodeId(),
+                            + node.getNodeId()
+                            + " (actor=" + actor
+                            + ", fault=" + combinedFault
+                            + ", battery=" + safe(node.getBattery(), 0.0)
+                            + ", cpu=" + safe(node.getCpu(), 100.0)
+                            + ", throughput=" + safe(node.getThroughput(), 0.0)
+                            + "); incident remains open and the node is not reintegrated.",
                     "danger"
             );
 
             broadcast();
-
             return;
         }
+
+        /*
+         * Reintegrate only after health verification succeeds.
+         */
+        node.setStatus(NodeStatus.ACTIVE);
+        node.setIsolated(false);
+        node.setHealth(HealthStatus.HEALTHY);
+        node.setAiCanHeal(null);
+        node.setPredictionProbability(null);
+        node.setFaultType(null);
+        node.setFaultSeverity(null);
+        node.touch();
+        nodes.saveAndFlush(node);
 
         incident.setStatus(
                 "Recovered"
@@ -1882,13 +1753,10 @@ public class SimulationService {
                 actor
         );
 
-        String recoveryResult =
-                "AI".equalsIgnoreCase(actor)
-                        ? "AI Self-Healing - REROUTE"
-                        : "Operator Repair";
-
         incident.setRecoveryResult(
-                recoveryResult
+                "AI".equalsIgnoreCase(actor)
+                        ? "AI Self-Healing"
+                        : "Operator Repair"
         );
 
         incident.setHealthVerification(
@@ -1902,63 +1770,6 @@ public class SimulationService {
         incidents.saveAndFlush(
                 incident
         );
-
-        /*
-         * AI recovery can successfully restore and reintegrate the node while
-         * an older AI incident record for the same node is still marked
-         * "AI Recovery". That stale record makes the Operator Panel and the
-         * active-incident counter show the node as active even though the
-         * node is already healthy and back in the live network.
-         *
-         * Close ONLY AI-owned stale incidents for this same node.
-         * Operator-owned incidents are deliberately untouched.
-         */
-        if ("AI".equalsIgnoreCase(actor)) {
-
-            Instant aiRecoveredAt = Instant.now();
-
-            List<Incident> staleAiIncidents =
-                    incidents
-                            .findAllByOrderByCreatedAtDesc()
-                            .stream()
-                            .filter(
-                                    other ->
-                                            other != null
-                                                    && other.getIncidentId() != null
-                                                    && !other.getIncidentId()
-                                                    .equalsIgnoreCase(
-                                                            incident.getIncidentId()
-                                                    )
-                                                    && other.getNode() != null
-                                                    && other.getNode().getNodeId() != null
-                                                    && node.getNodeId() != null
-                                                    && node.getNodeId().equalsIgnoreCase(
-                                                    other.getNode().getNodeId()
-                                            )
-                                                    && !"Recovered".equalsIgnoreCase(
-                                                    other.getStatus()
-                                            )
-                                                    && Boolean.TRUE.equals(
-                                                    other.getAiCanHeal()
-                                            )
-                            )
-                            .toList();
-
-            for (Incident stale : staleAiIncidents) {
-
-                stale.setStatus("Recovered");
-                stale.setIsolated(false);
-                stale.setRecoveredAt(aiRecoveredAt);
-                stale.setRepairedBy("AI");
-                stale.setRecoveryResult("AI Self-Healing - REROUTE");
-                stale.setHealthVerification("PASSED");
-                stale.setReintegrationResult("REINTEGRATED");
-            }
-
-            if (!staleAiIncidents.isEmpty()) {
-                incidents.saveAllAndFlush(staleAiIncidents);
-            }
-        }
 
         RecoveryEvent event =
                 new RecoveryEvent();
@@ -2009,23 +1820,6 @@ public class SimulationService {
         recoveries.save(
                 event
         );
-
-        if ("AI".equalsIgnoreCase(actor)) {
-            network.log(
-                    "AI rerouted traffic around "
-                            + node.getNodeId()
-                            + " using the active alternate topology before reintegration.",
-                    "info"
-            );
-        }
-
-        if ("AI".equalsIgnoreCase(actor)) {
-            network.log(
-                    "AI rerouted traffic around " + node.getNodeId()
-                            + " through the active alternate topology.",
-                    "info"
-            );
-        }
 
         network.log(
                 (

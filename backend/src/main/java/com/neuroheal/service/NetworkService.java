@@ -899,161 +899,76 @@ public class NetworkService {
      * nodes
      */
     @Transactional
-    public Map<String, Object> delete(
-            String nodeId
-    ) {
-
-        if (
-                nodeId == null
-                        ||
-                        nodeId.isBlank()
-        ) {
-
-            throw new IllegalArgumentException(
-                    "Node ID is required"
-            );
+    public Map<String, Object> delete(String nodeId) {
+        if (nodeId == null || nodeId.isBlank()) {
+            throw new IllegalArgumentException("Node ID is required");
         }
 
-
-        String normalizedNodeId =
-                nodeId.trim();
-
+        String requestedId = nodeId.trim();
 
         /*
-         * Find the node before any delete operation.
+         * The public API accepts the stable node label (for example N9).
+         * Accept a numeric database ID as a compatibility fallback for older
+         * frontend builds that sent Node.id instead of Node.nodeId.
          */
-        Node node =
-                nodes.findByNodeId(
-                                normalizedNodeId
-                        )
-                        .orElseThrow(
-                                () ->
-                                        new IllegalArgumentException(
-                                                "Node not found: "
-                                                        + normalizedNodeId
-                                        )
-                        );
-
-
-        Long internalNodeId =
-                node.getId();
-
-
-        if (
-                internalNodeId == null
-        ) {
-
-            throw new IllegalStateException(
-                    "Node has no database ID: "
-                            + normalizedNodeId
-            );
+        Node node = nodes.findByNodeId(requestedId).orElse(null);
+        if (node == null && requestedId.matches("\\d+")) {
+            try {
+                node = nodes.findById(Long.parseLong(requestedId)).orElse(null);
+            } catch (NumberFormatException ignored) {
+                // Fall through to the normal not-found response.
+            }
         }
 
+        if (node == null) {
+            throw new IllegalArgumentException("Node not found: " + requestedId);
+        }
 
-        /*
-         * Flush pending JPA changes before native DELETE statements.
-         */
+        Long databaseId = node.getId();
+        String stableNodeId = node.getNodeId();
+        if (databaseId == null) {
+            throw new IllegalStateException("Node has no database ID: " + stableNodeId);
+        }
+
+        // Flush pending JPA writes before using native SQL.
         entityManager.flush();
 
-
-        /*
-         * 1. Delete recovery events.
-         */
-        entityManager
-                .createNativeQuery(
-                        "DELETE FROM recovery_events " +
-                                "WHERE node_id = :nodeId"
-                )
-                .setParameter(
-                        "nodeId",
-                        internalNodeId
-                )
+        // Delete dependent rows first so all foreign-key constraints are respected.
+        entityManager.createNativeQuery(
+                        "DELETE FROM recovery_events WHERE node_id = :nodeId")
+                .setParameter("nodeId", databaseId)
                 .executeUpdate();
 
-
-        /*
-         * 2. Delete incidents.
-         */
-        entityManager
-                .createNativeQuery(
-                        "DELETE FROM incidents " +
-                                "WHERE node_id = :nodeId"
-                )
-                .setParameter(
-                        "nodeId",
-                        internalNodeId
-                )
+        entityManager.createNativeQuery(
+                        "DELETE FROM incidents WHERE node_id = :nodeId")
+                .setParameter("nodeId", databaseId)
                 .executeUpdate();
 
-
-        /*
-         * 3. Delete telemetry.
-         */
-        entityManager
-                .createNativeQuery(
-                        "DELETE FROM telemetry " +
-                                "WHERE node_id = :nodeId"
-                )
-                .setParameter(
-                        "nodeId",
-                        internalNodeId
-                )
+        entityManager.createNativeQuery(
+                        "DELETE FROM telemetry WHERE node_id = :nodeId")
+                .setParameter("nodeId", databaseId)
                 .executeUpdate();
 
-
-        /*
-         * 4. Finally delete the node.
-         */
-        entityManager
-                .createNativeQuery(
-                        "DELETE FROM nodes " +
-                                "WHERE id = :nodeId"
-                )
-                .setParameter(
-                        "nodeId",
-                        internalNodeId
-                )
+        int deletedNodes = entityManager.createNativeQuery(
+                        "DELETE FROM nodes WHERE id = :nodeId")
+                .setParameter("nodeId", databaseId)
                 .executeUpdate();
 
+        if (deletedNodes != 1) {
+            throw new IllegalStateException(
+                    "Expected to delete one database node, deleted " + deletedNodes);
+        }
 
-        /*
-         * Native SQL bypasses the JPA persistence context.
-         * Clear it so no deleted Node remains managed in this
-         * transaction.
-         */
+        // Native DELETE bypasses Hibernate's managed entity state.
         entityManager.clear();
 
+        log("Node " + stableNodeId + " permanently deleted from the virtual network and database", "warning");
 
-        log(
-                "Node "
-                        + normalizedNodeId
-                        + " deleted from the virtual network",
-                "warning"
-        );
-
-
-        Map<String, Object> result =
-                new LinkedHashMap<>();
-
-
-        result.put(
-                "success",
-                true
-        );
-
-
-        result.put(
-                "nodeId",
-                normalizedNodeId
-        );
-
-
-        result.put(
-                "message",
-                "Node deleted successfully"
-        );
-
-
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("nodeId", stableNodeId);
+        result.put("databaseId", databaseId);
+        result.put("message", "Node and its telemetry, incidents, and recovery events were deleted successfully");
         return result;
     }
 

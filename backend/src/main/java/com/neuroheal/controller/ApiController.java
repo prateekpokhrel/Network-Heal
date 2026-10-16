@@ -9,7 +9,6 @@ import com.neuroheal.entity.Incident;
 import com.neuroheal.entity.Node;
 import com.neuroheal.entity.NodeStatus;
 import com.neuroheal.entity.RecoveryEvent;
-import com.neuroheal.repository.ActivityLogRepository;
 import com.neuroheal.service.NetworkService;
 import com.neuroheal.service.SimulationService;
 import jakarta.validation.Valid;
@@ -29,132 +28,84 @@ public class ApiController {
 
     private final NetworkService network;
     private final SimulationService simulation;
-    private final ActivityLogRepository activityLogs;
 
     public ApiController(
             NetworkService network,
-            SimulationService simulation,
-            ActivityLogRepository activityLogs
+            SimulationService simulation
     ) {
         this.network = network;
         this.simulation = simulation;
-        this.activityLogs = activityLogs;
     }
-
-
-    // ============================================================
-    // HEALTH
-    // ============================================================
 
     @GetMapping("/health")
     public Map<String, Object> health() {
-
         return Map.of(
                 "status",
                 "UP",
-
                 "service",
                 "neuroheal-backend"
         );
     }
 
-
-    // ============================================================
-    // NETWORK
-    // ============================================================
-
     @GetMapping("/network")
     public Map<String, Object> network() {
 
-        /*
-         * seed() is now a no-op.
-         * Nodes are created only through POST /api/nodes.
-         */
         network.seed();
-
 
         List<Node> nodes =
                 network.all();
 
-
         List<Map<String, String>> links =
                 new ArrayList<>();
 
+        for (int a = 0; a < nodes.size(); a++) {
 
-        for (
-                int a = 0;
-                a < nodes.size();
-                a++
-        ) {
-
-            for (
-                    int b = a + 1;
-                    b < nodes.size();
-                    b++
-            ) {
+            for (int b = a + 1; b < nodes.size(); b++) {
 
                 Node source =
                         nodes.get(a);
 
-
                 Node target =
                         nodes.get(b);
 
-
                 if (
-                        source.getX() == null
-                                ||
-                                source.getY() == null
-                                ||
-                                target.getX() == null
-                                ||
+                        source.getX() == null ||
+                                source.getY() == null ||
+                                target.getX() == null ||
                                 target.getY() == null
                 ) {
                     continue;
                 }
 
-
                 double distance =
                         Math.hypot(
                                 source.getX() -
                                         target.getX(),
-
                                 source.getY() -
                                         target.getY()
                         );
 
-
                 boolean sourceAvailable =
                         source.getStatus() ==
                                 NodeStatus.ACTIVE
-
                                 &&
-
                                 !Boolean.TRUE.equals(
                                         source.getIsolated()
                                 );
 
-
                 boolean targetAvailable =
                         target.getStatus() ==
                                 NodeStatus.ACTIVE
-
                                 &&
-
                                 !Boolean.TRUE.equals(
                                         target.getIsolated()
                                 );
 
-
                 if (
                         distance <= 38.0
-
                                 &&
-
                                 sourceAvailable
-
                                 &&
-
                                 targetAvailable
                 ) {
 
@@ -162,10 +113,8 @@ public class ApiController {
                             Map.of(
                                     "source",
                                     source.getNodeId(),
-
                                     "target",
                                     target.getNodeId(),
-
                                     "status",
                                     "ACTIVE"
                             )
@@ -174,44 +123,31 @@ public class ApiController {
             }
         }
 
-
         Map<String, Object> response =
                 new LinkedHashMap<>(
                         network.snapshot()
                 );
-
 
         response.put(
                 "nodes",
                 nodes
         );
 
-
         response.put(
                 "links",
                 links
         );
 
-
         return response;
     }
-
-
-    // ============================================================
-    // NODES
-    // ============================================================
 
     @GetMapping("/nodes")
     public List<Node> nodes() {
 
-        /*
-         * seed() intentionally does nothing.
-         */
         network.seed();
 
         return network.all();
     }
-
 
     @PostMapping("/nodes")
     public ResponseEntity<Node> add(
@@ -219,36 +155,21 @@ public class ApiController {
     ) {
 
         Node created =
-                network.add(
-                        request
-                );
-
+                network.add(request);
 
         return ResponseEntity
-                .status(
-                        HttpStatus.CREATED
-                )
-                .body(
-                        created
-                );
+                .status(HttpStatus.CREATED)
+                .body(created);
     }
 
 
-    /*
-     * ============================================================
-     * DELETE NODE
-     *
-     * DELETE /api/nodes/{nodeId}
-     * ============================================================
-     */
     @DeleteMapping("/nodes/{nodeId}")
     public ResponseEntity<Map<String, Object>> deleteNode(
             @PathVariable String nodeId
     ) {
 
         if (
-                nodeId == null
-                        ||
+                nodeId == null ||
                         nodeId.isBlank()
         ) {
 
@@ -259,122 +180,12 @@ public class ApiController {
         }
 
 
-        String normalizedNodeId =
-                nodeId.trim();
-
-
-        Map<String, Object> result =
-                network.delete(
-                        normalizedNodeId
-                );
-
-
-        return ResponseEntity.ok(
-                result
-        );
-    }
-
-
-    // ============================================================
-    // AI PREDICTION
-    // ============================================================
-
-    @PostMapping("/ai/predict")
-    public PredictionResponse predict() {
-
-        return simulation.predict();
-    }
-
-
-    // ============================================================
-    // ACTIVITY
-    // ============================================================
-
-    @GetMapping("/activity")
-    public List<ActivityLog> activity() {
-
-        return activityLogs.findTop10ByOrderByTimeDesc();
-    }
-
-
-    // ============================================================
-    // DASHBOARD
-    // ============================================================
-
-    @GetMapping("/dashboard")
-    public Map<String, Object> dashboard() {
-
-        Map<String, Object> response =
-                new LinkedHashMap<>();
-
-        response.put(
-                "recentActivity",
-                activityLogs.findTop10ByOrderByTimeDesc()
-        );
-
-        return response;
-    }
-
-
-    // ============================================================
-    // HISTORY
-    // ============================================================
-
-    @GetMapping("/history")
-    public List<HistoryResponse> history() {
-
-        return simulation.history();
-    }
-
-
-    // ============================================================
-    // INCIDENTS
-    // ============================================================
-
-    @GetMapping("/incidents")
-    public List<Incident> incidents() {
-
-        return simulation.incidents();
-    }
-
-
-    // ============================================================
-    // RECOVERY
-    // ============================================================
-
-    @GetMapping("/recovery")
-    public List<RecoveryEvent> recovery() {
-
-        return simulation.recoveries();
-    }
-
-
-    // ============================================================
-    // OPERATOR REPAIR
-    // ============================================================
-
-    @PostMapping(
-            "/operator/repair/{nodeId}"
-    )
-    public HistoryResponse repair(
-            @PathVariable String nodeId
-    ) {
-
-        if (nodeId == null || nodeId.isBlank()) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Node ID is required"
-            );
-        }
-
         try {
-            // Always use the transactional/retry-safe service path.
-            // It also validates that the active incident is one of the
-            // four operator-owned fault classes.
-            return simulation.repair(nodeId.trim());
+            Map<String, Object> result = network.delete(nodeId.trim());
+            return ResponseEntity.ok(result);
         } catch (IllegalArgumentException error) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
+                    HttpStatus.NOT_FOUND,
                     error.getMessage(),
                     error
             );
@@ -385,5 +196,327 @@ public class ApiController {
                     error
             );
         }
+    }
+
+
+    @PostMapping("/ai/predict")
+    public PredictionResponse predict() {
+
+        try {
+            return simulation.predict();
+        } catch (IllegalStateException error) {
+
+            String message = error.getMessage();
+
+            /*
+             * No eligible node is a valid simulation state, not a server
+             * crash. Return 409 so the frontend can show a useful message.
+             * Do not mask unrelated AI/database failures as conflicts.
+             */
+            if (message != null
+                    && message.startsWith(
+                    "No eligible node available for AI prediction"
+            )) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        message,
+                        error
+                );
+            }
+
+            throw error;
+        }
+    }
+
+    @GetMapping("/history")
+    public List<HistoryResponse> history() {
+
+        return simulation.history();
+    }
+
+    @GetMapping("/incidents")
+    public List<Incident> incidents() {
+
+        return simulation.incidents();
+    }
+
+    @GetMapping("/recovery")
+    public List<RecoveryEvent> recovery() {
+
+        return simulation.recoveries();
+    }
+
+    @PostMapping("/operator/repair/{nodeId}")
+    public ResponseEntity<HistoryResponse> repair(
+            @PathVariable String nodeId
+    ) {
+        if (nodeId == null || nodeId.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Node ID is required"
+            );
+        }
+
+        try {
+            /*
+             * IMPORTANT:
+             * Delegate to SimulationService.repair(). That method reloads
+             * the current incident and Node in a fresh transaction, serializes
+             * repair against this service's telemetry/recovery jobs, retries
+             * optimistic-lock conflicts, and verifies the committed outcome.
+             *
+             * Do not call recoverInternal() directly from the controller:
+             * doing so bypasses the transaction/retry protection.
+             */
+            HistoryResponse result = simulation.repair(nodeId.trim());
+            return ResponseEntity.ok(result);
+
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    error.getMessage(),
+                    error
+            );
+        } catch (IllegalStateException error) {
+            String message = error.getMessage() == null
+                    ? "Operator repair could not be completed."
+                    : error.getMessage();
+
+            HttpStatus status = message.toLowerCase().contains("not permitted")
+                    ? HttpStatus.FORBIDDEN
+                    : HttpStatus.CONFLICT;
+
+            throw new ResponseStatusException(status, message, error);
+        }
+    }
+
+    @GetMapping("/activity")
+    public List<ActivityLog> activity() {
+
+        return network.activities();
+    }
+
+    @GetMapping("/dashboard")
+    public Map<String, Object> dashboard() {
+
+        Map<String, Object> response =
+                new LinkedHashMap<>(
+                        network.snapshot()
+                );
+
+        long activeIncidents =
+                simulation
+                        .incidents()
+                        .stream()
+                        .filter(
+                                incident ->
+                                        !"Recovered"
+                                                .equalsIgnoreCase(
+                                                        incident.getStatus()
+                                                )
+                        )
+                        .count();
+
+        response.put(
+                "activeIncidents",
+                activeIncidents
+        );
+
+        response.put(
+                "recentActivity",
+                network.activities()
+        );
+
+        response.put(
+                "recentHistory",
+                simulation
+                        .history()
+                        .stream()
+                        .limit(10)
+                        .toList()
+        );
+
+        return response;
+    }
+
+    @GetMapping("/analytics")
+    public Map<String, Object> analytics() {
+
+        List<Node> nodes =
+                network.all();
+
+        List<Incident> incidents =
+                simulation.incidents();
+
+        long recovered =
+                incidents
+                        .stream()
+                        .filter(
+                                incident ->
+                                        "Recovered"
+                                                .equalsIgnoreCase(
+                                                        incident.getStatus()
+                                                )
+                        )
+                        .count();
+
+        long aiSelfHealing =
+                incidents
+                        .stream()
+                        .filter(
+                                incident ->
+                                        "AI Self-Healing"
+                                                .equals(
+                                                        incident.getRecoveryResult()
+                                                )
+                        )
+                        .count();
+
+        long operatorRepair =
+                incidents
+                        .stream()
+                        .filter(
+                                incident ->
+                                        "Operator Repair"
+                                                .equals(
+                                                        incident.getRecoveryResult()
+                                                )
+                        )
+                        .count();
+
+        long healthy =
+                nodes
+                        .stream()
+                        .filter(
+                                node ->
+                                        node.getHealth()
+                                                == HealthStatus.HEALTHY
+                        )
+                        .count();
+
+        long atRisk =
+                nodes
+                        .stream()
+                        .filter(
+                                node ->
+                                        node.getHealth()
+                                                == HealthStatus.AT_RISK
+                        )
+                        .count();
+
+        long critical =
+                nodes
+                        .stream()
+                        .filter(
+                                node ->
+                                        node.getHealth()
+                                                == HealthStatus.CRITICAL
+                        )
+                        .count();
+
+        long mediumFaults =
+                incidents
+                        .stream()
+                        .filter(
+                                incident ->
+                                        "Medium"
+                                                .equalsIgnoreCase(
+                                                        incident.getSeverity()
+                                                )
+                        )
+                        .count();
+
+        long criticalFaults =
+                incidents
+                        .stream()
+                        .filter(
+                                incident ->
+                                        "Critical"
+                                                .equalsIgnoreCase(
+                                                        incident.getSeverity()
+                                                )
+                        )
+                        .count();
+
+        double averageProbability =
+                incidents
+                        .stream()
+                        .filter(
+                                incident ->
+                                        incident
+                                                .getPredictionProbability()
+                                                != null
+                        )
+                        .mapToDouble(
+                                Incident::getPredictionProbability
+                        )
+                        .average()
+                        .orElse(0.0);
+
+        double successRate =
+                incidents.isEmpty()
+                        ? 0.0
+                        : recovered * 100.0 /
+                        incidents.size();
+
+        return Map.of(
+                "network",
+                network.snapshot(),
+
+                "nodes",
+                Map.of(
+                        "total",
+                        nodes.size(),
+
+                        "healthy",
+                        healthy,
+
+                        "atRisk",
+                        atRisk,
+
+                        "critical",
+                        critical
+                ),
+
+                "faults",
+                Map.of(
+                        "total",
+                        incidents.size(),
+
+                        "medium",
+                        mediumFaults,
+
+                        "critical",
+                        criticalFaults
+                ),
+
+                "aiPrediction",
+                Map.of(
+                        "predictions",
+                        incidents.size(),
+
+                        "averageProbability",
+                        averageProbability
+                ),
+
+                "recovery",
+                Map.of(
+                        "recovered",
+                        recovered,
+
+                        "pending",
+                        incidents.size() -
+                                recovered,
+
+                        "aiSelfHealing",
+                        aiSelfHealing,
+
+                        "operatorRepair",
+                        operatorRepair,
+
+                        "successRate",
+                        successRate
+                )
+        );
     }
 }

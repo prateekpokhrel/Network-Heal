@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  BrainCircuit,
   CheckCircle2,
   LockKeyhole,
   Mail,
@@ -8,6 +7,7 @@ import {
   Activity,
   Network,
   Cpu,
+  Loader2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -25,7 +25,7 @@ export default function Login({ onLogin }) {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
 
-  const submit = async e => {
+  const submit = async (e) => {
     e.preventDefault();
     setMessage(null);
     setLoading(true);
@@ -34,7 +34,7 @@ export default function Login({ onLogin }) {
       if (!configured) {
         if (!email || !password)
           throw new Error(
-            'Enter operator email and password. Firebase configuration is required for production authentication.'
+              'Enter operator email and password. Firebase configuration is required for production authentication.'
           );
 
         const demo = {
@@ -42,30 +42,21 @@ export default function Login({ onLogin }) {
           uid: 'local-demo-operator',
         };
 
-        localStorage.setItem(
-          'neuroheal_user',
-          JSON.stringify(demo)
-        );
+        localStorage.setItem('neuroheal_user', JSON.stringify(demo));
 
         onLogin(demo);
         nav('/dashboard');
         return;
       }
 
-      const cred = await signInWithEmailAndPassword(
-        auth,
-        email,
-        password
-      );
+      const cred = await signInWithEmailAndPassword(auth, email, password);
 
       onLogin(cred.user);
       nav('/dashboard');
     } catch (err) {
       setMessage({
         type: 'error',
-        text:
-          err.message?.replace('Firebase: ', '') ||
-          'Unable to sign in.',
+        text: err.message?.replace('Firebase: ', '') || 'Unable to sign in.',
       });
     } finally {
       setLoading(false);
@@ -83,8 +74,7 @@ export default function Login({ onLogin }) {
       if (!configured) {
         setMessage({
           type: 'success',
-          text:
-            'Firebase is not configured. Add the Firebase values in .env before using password recovery.',
+          text: 'Firebase is not configured. Add the Firebase values in .env before using password recovery.',
         });
         return;
       }
@@ -93,585 +83,382 @@ export default function Login({ onLogin }) {
 
       setMessage({
         type: 'success',
-        text:
-          'Password reset instructions have been sent if the account exists.',
+        text: 'Password reset instructions have been sent if the account exists.',
       });
     } catch (err) {
       setMessage({
         type: 'error',
-        text:
-          err.message?.replace('Firebase: ', '') ||
-          'Unable to send reset email.',
+        text: err.message?.replace('Firebase: ', '') || 'Unable to send reset email.',
       });
     }
   };
 
   return (
-    <div className="login-page">
+      <div className="login-page">
+        <style>{`
+        /* ================================
+           ANIMATIONS & KEYFRAMES (OPTIMIZED)
+        ================================= */
+        @keyframes fadeUp {
+          from { 
+            opacity: 0; 
+            transform: translate3d(0, 16px, 0); 
+          }
+          to { 
+            opacity: 1; 
+            transform: translate3d(0, 0, 0); 
+          }
+        }
 
-      <style>{`
+        @keyframes ambientGlow {
+          0% { background-position: 0% 50%; }
+          50% { background-position: 100% 50%; }
+          100% { background-position: 0% 50%; }
+        }
+
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
 
         /* ================================
-           LOGIN PAGE
+           LOGIN PAGE CONTAINER
         ================================= */
-
         .login-page {
           min-height: 100vh;
           width: 100%;
-          background: #f5f8fc;
+          background: #090d16;
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 32px 20px;
-
-          font-family:
-            Inter,
-            -apple-system,
-            BlinkMacSystemFont,
-            "Segoe UI",
-            sans-serif;
-
-          color: #172033;
+          padding: 24px 16px;
+          font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          color: #0f172a;
+          box-sizing: border-box;
+          -webkit-font-smoothing: antialiased;
         }
 
         .login-shell {
-          width: min(1060px, 100%);
-          min-height: 650px;
-
+          width: min(1040px, 100%);
+          min-height: 640px;
           background: #ffffff;
-
-          border: 1px solid #e4eaf2;
-          border-radius: 22px;
-
-          box-shadow:
-            0 18px 50px rgba(31, 55, 86, 0.09),
-            0 3px 10px rgba(31, 55, 86, 0.04);
-
+          border-radius: 20px;
+          box-shadow: 
+            0 25px 50px -12px rgba(0, 0, 0, 0.5),
+            0 0 0 1px rgba(255, 255, 255, 0.08);
           display: grid;
-          grid-template-columns: 0.92fr 1.08fr;
-
+          grid-template-columns: 1fr 1.1fr;
           overflow: hidden;
+          animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+          will-change: transform, opacity;
         }
-
 
         /* ================================
            LEFT INFORMATION PANEL
         ================================= */
-
         .login-info {
           position: relative;
-
-          padding: 54px 48px;
-
-          background: #f8fbff;
-
-          border-right: 1px solid #e7edf5;
-
+          padding: 52px 44px;
+          background: linear-gradient(135deg, #0b1329, #1a233a, #0f172a);
+          background-size: 200% 200%;
+          animation: ambientGlow 14s ease infinite;
           display: flex;
           flex-direction: column;
-          justify-content: center;
-
+          justify-content: space-between;
           overflow: hidden;
         }
 
+        /* Ambient background glow */
         .login-info::before {
           content: "";
-
           position: absolute;
-
-          width: 280px;
-          height: 280px;
-
+          width: 320px;
+          height: 320px;
           border-radius: 50%;
-
-          border: 1px solid rgba(23, 105, 210, 0.07);
-
-          right: -130px;
-          top: -100px;
-
+          background: radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, transparent 70%);
+          top: -80px;
+          right: -80px;
           pointer-events: none;
         }
 
-        .login-info::after {
-          content: "";
-
-          position: absolute;
-
-          width: 190px;
-          height: 190px;
-
-          border-radius: 50%;
-
-          border: 1px solid rgba(23, 105, 210, 0.06);
-
-          left: -95px;
-          bottom: -80px;
-
-          pointer-events: none;
-        }
-
-        .brand-mark {
-          width: 52px;
-          height: 52px;
-
-          border-radius: 14px;
-
-          background: #1769d2;
-          color: #ffffff;
-
-          display: flex;
-          align-items: center;
-          justify-content: center;
-
-          font-size: 17px;
-          font-weight: 800;
-
-          letter-spacing: 0.5px;
-
-          margin-bottom: 28px;
-
-          box-shadow:
-            0 8px 18px rgba(23, 105, 210, 0.18);
-
-          position: relative;
-          z-index: 1;
-        }
-
-        .login-info h1 {
-          margin: 0;
-
-          max-width: 430px;
-
-          color: #132238;
-
-          font-size: 34px;
-          line-height: 1.18;
-
-          font-weight: 750;
-
-          letter-spacing: -0.8px;
-
-          position: relative;
-          z-index: 1;
-        }
-
-        .login-info > p {
-          margin: 18px 0 0;
-
-          max-width: 470px;
-
-          color: #66758a;
-
-          font-size: 15px;
-          line-height: 1.75;
-
-          position: relative;
-          z-index: 1;
-        }
-
-
-        /* ================================
-           FEATURE LIST
-        ================================= */
-
-        .login-points {
-          margin-top: 34px;
-
+        /* CLEAN BRAND TEXT (STACKED DESIGN) */
+        .brand-title {
           display: flex;
           flex-direction: column;
-
-          gap: 15px;
-
+          font-size: 24px;
+          font-weight: 800;
+          line-height: 1.05;
+          letter-spacing: -0.6px;
+          color: #ffffff;
+          user-select: none;
           position: relative;
-          z-index: 1;
+          z-index: 2;
+        }
+
+        .brand-title .brand-accent {
+          color: #38bdf8;
+        }
+
+        /* HERO HEADING & SUBTEXT */
+        .login-info h1 {
+          margin: 32px 0 0 0;
+          max-width: 400px;
+          color: #ffffff !important;
+          font-size: 34px;
+          line-height: 1.16;
+          font-weight: 800;
+          letter-spacing: -0.8px;
+          position: relative;
+          z-index: 2;
+        }
+
+        .login-info-desc {
+          margin: 16px 0 0 0;
+          max-width: 400px;
+          color: #94a3b8 !important;
+          font-size: 14.5px;
+          line-height: 1.6;
+          position: relative;
+          z-index: 2;
+        }
+
+        /* FEATURE POINTS LIST */
+        .login-points {
+          margin-top: 32px;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+          position: relative;
+          z-index: 2;
         }
 
         .login-point {
           display: flex;
           align-items: center;
-
-          gap: 11px;
-
-          color: #34445a;
-
+          gap: 12px;
+          color: #e2e8f0 !important;
           font-size: 14px;
-          font-weight: 600;
+          font-weight: 500;
         }
 
         .login-point-icon {
-          width: 30px;
-          height: 30px;
-
+          width: 28px;
+          height: 28px;
           border-radius: 8px;
-
-          background: #edf5ff;
-
+          background: rgba(56, 189, 248, 0.12);
+          border: 1px solid rgba(56, 189, 248, 0.25);
           display: flex;
           align-items: center;
           justify-content: center;
-
           flex-shrink: 0;
         }
 
-
-        /* ================================
-           SYSTEM SUMMARY
-        ================================= */
-
+        /* SYSTEM SUMMARY BAR */
         .system-summary {
-          margin-top: 38px;
-
+          margin-top: 36px;
           padding-top: 22px;
-
-          border-top: 1px solid #e2e9f2;
-
+          border-top: 1px solid rgba(255, 255, 255, 0.1);
           display: grid;
           grid-template-columns: repeat(3, 1fr);
-
-          gap: 10px;
-
-          max-width: 450px;
-
+          gap: 12px;
           position: relative;
-          z-index: 1;
-        }
-
-        .summary-item {
-          min-width: 0;
+          z-index: 2;
         }
 
         .summary-icon {
-          color: #1769d2;
-
-          margin-bottom: 7px;
+          color: #38bdf8;
+          margin-bottom: 4px;
         }
 
         .summary-label {
-          color: #7a8798;
-
+          color: #94a3b8 !important;
           font-size: 10px;
-
           font-weight: 700;
-
           text-transform: uppercase;
-
-          letter-spacing: 0.7px;
+          letter-spacing: 0.8px;
         }
 
         .summary-value {
-          margin-top: 3px;
-
-          color: #25354b;
-
-          font-size: 12px;
-
-          font-weight: 650;
+          margin-top: 2px;
+          color: #ffffff !important;
+          font-size: 12.5px;
+          font-weight: 600;
         }
 
-
         /* ================================
-           RIGHT LOGIN PANEL
+           RIGHT LOGIN FORM PANEL
         ================================= */
-
         .login-form {
-          padding: 52px 58px 42px;
-
+          padding: 52px 48px;
           display: flex;
           flex-direction: column;
           justify-content: center;
-
           background: #ffffff;
         }
 
         .login-brand {
-          display: flex;
-          align-items: center;
-
-          gap: 9px;
-
-          color: #1769d2;
-
+          color: #2563eb;
           font-size: 12px;
-
-          font-weight: 800;
-
-          letter-spacing: 0.8px;
-
+          font-weight: 700;
+          letter-spacing: 1px;
           text-transform: uppercase;
         }
 
         .login-form h2 {
-          margin: 22px 0 7px;
-
-          color: #172033;
-
-          font-size: 30px;
-
+          margin: 10px 0 6px;
+          color: #0f172a;
+          font-size: 28px;
           line-height: 1.2;
-
-          font-weight: 750;
-
+          font-weight: 800;
           letter-spacing: -0.5px;
         }
 
         .login-subtitle {
-          color: #748195;
-
+          color: #64748b;
           font-size: 14px;
-
-          line-height: 1.6;
-
-          margin-bottom: 29px;
+          line-height: 1.5;
+          margin-bottom: 28px;
         }
 
-
-        /* ================================
-           FORM
-        ================================= */
-
+        /* FORM FIELD STYLING */
         .field {
-          margin-bottom: 17px;
+          margin-bottom: 18px;
         }
 
         .field label {
           display: block;
-
-          margin-bottom: 8px;
-
-          color: #344258;
-
+          margin-bottom: 7px;
+          color: #334155;
           font-size: 13px;
-
-          font-weight: 700;
+          font-weight: 600;
         }
-
-
-        /* ================================
-           INPUT WRAPPER
-        ================================= */
 
         .input-wrapper {
           position: relative;
-
           width: 100%;
-
           height: 48px;
         }
-
-
-        /* ================================
-           INPUT ICON
-           FIXED OVERLAP BUG
-        ================================= */
 
         .input-icon {
           position: absolute;
-
           left: 15px;
           top: 50%;
-
           transform: translateY(-50%);
-
-          width: 17px;
-          height: 17px;
-
-          color: #8996a8;
-
+          color: #94a3b8;
           pointer-events: none;
-
           z-index: 2;
-
-          flex-shrink: 0;
+          transition: color 0.15s ease;
         }
-
-
-        /* ================================
-           INPUT
-        ================================= */
 
         .login-input {
           display: block;
-
           width: 100%;
-
-          height: 48px;
-
+          height: 100%;
           box-sizing: border-box;
-
-          border: 1px solid #d9e1eb;
-
+          border: 1px solid #cbd5e1;
           border-radius: 10px;
-
-          background: #fbfcfe;
-
-          color: #172033;
-
+          background: #f8fafc;
+          color: #0f172a;
           outline: none;
-
-          /*
-             IMPORTANT:
-             Explicit left padding prevents
-             icon/placeholder overlap even
-             if global CSS modifies inputs.
-          */
-          padding-top: 0 !important;
-          padding-right: 14px !important;
-          padding-bottom: 0 !important;
-          padding-left: 46px !important;
-
+          padding: 0 16px 0 46px !important;
           font-family: inherit;
-
           font-size: 14px;
-
-          line-height: 48px;
-
-          transition:
-            border-color 0.18s ease,
-            box-shadow 0.18s ease,
-            background 0.18s ease;
+          transition: all 0.15s ease;
         }
 
         .login-input::placeholder {
-          color: #a4afbd;
-
+          color: #94a3b8;
           opacity: 1;
         }
 
         .login-input:hover {
-          border-color: #c6d1df;
-
           background: #ffffff;
+          border-color: #94a3b8;
         }
 
         .login-input:focus {
-          border-color: #1769d2;
-
           background: #ffffff;
-
-          box-shadow:
-            0 0 0 3px rgba(23, 105, 210, 0.09);
+          border-color: #2563eb;
+          box-shadow: 0 0 0 3.5px rgba(37, 99, 235, 0.12);
         }
 
+        .login-input:focus + .input-icon,
+        .input-wrapper:focus-within .input-icon {
+          color: #2563eb;
+        }
 
-        /* ================================
-           FORGOT PASSWORD
-        ================================= */
-
+        /* FORGOT PASSWORD BUTTON */
         .forgot-row {
           display: flex;
-
           justify-content: flex-end;
-
-          margin-top: -3px;
+          margin-top: -2px;
         }
 
         .forgot {
           border: 0;
-
-          padding: 4px 0;
-
+          padding: 2px 0;
           background: transparent;
-
-          color: #1769d2;
-
+          color: #2563eb;
           cursor: pointer;
-
           font-family: inherit;
-
-          font-size: 12px;
-
-          font-weight: 700;
+          font-size: 13px;
+          font-weight: 600;
+          transition: color 0.15s ease;
         }
 
         .forgot:hover {
-          color: #0e4f9f;
-
+          color: #1d4ed8;
           text-decoration: underline;
         }
 
-
-        /* ================================
-           MESSAGE
-        ================================= */
-
+        /* MESSAGE ALERT BOX */
         .message {
           border-radius: 9px;
-
           padding: 11px 13px;
-
-          font-size: 12px;
-
-          line-height: 1.5;
-
-          margin-top: 14px;
+          font-size: 13px;
+          line-height: 1.45;
+          margin-top: 16px;
+          font-weight: 500;
+          animation: fadeUp 0.25s ease forwards;
         }
 
         .message.error {
-          background: #fff5f5;
-
-          border: 1px solid #f3d5d5;
-
-          color: #a63d3d;
+          background: #fef2f2;
+          border: 1px solid #fecaca;
+          color: #b91c1c;
         }
 
         .message.success {
-          background: #f2fbf6;
-
-          border: 1px solid #ccebd8;
-
-          color: #28794a;
+          background: #f0fdf4;
+          border: 1px solid #bbf7d0;
+          color: #15803d;
         }
 
-
-        /* ================================
-           SIGN IN BUTTON
-        ================================= */
-
+        /* PRIMARY BUTTON */
         .login-button {
           width: 100%;
-
           height: 48px;
-
-          margin-top: 19px;
-
+          margin-top: 20px;
           border: none;
-
           border-radius: 10px;
-
-          background: #1769d2;
-
+          background: linear-gradient(135deg, #2563eb, #1d4ed8);
           color: #ffffff;
-
           display: flex;
-
           align-items: center;
-
           justify-content: center;
-
+          gap: 8px;
           font-family: inherit;
-
-          font-size: 14px;
-
-          font-weight: 750;
-
+          font-size: 14.5px;
+          font-weight: 700;
           cursor: pointer;
-
-          transition:
-            background 0.18s ease,
-            transform 0.18s ease,
-            box-shadow 0.18s ease;
-
-          box-shadow:
-            0 7px 16px rgba(23, 105, 210, 0.17);
+          transition: all 0.15s ease;
+          box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
         }
 
         .login-button:hover:not(:disabled) {
-          background: #125bb9;
-
-          box-shadow:
-            0 9px 20px rgba(23, 105, 210, 0.21);
-
           transform: translateY(-1px);
+          box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
+          background: linear-gradient(135deg, #1d4ed8, #1e40af);
         }
 
         .login-button:active:not(:disabled) {
@@ -680,462 +467,225 @@ export default function Login({ onLogin }) {
 
         .login-button:disabled {
           cursor: not-allowed;
-
-          opacity: 0.7;
+          opacity: 0.75;
+          background: #94a3b8;
+          box-shadow: none;
         }
 
+        .spin-icon {
+          animation: spin 0.8s linear infinite;
+        }
 
-        /* ================================
-           AUTH STATUS
-        ================================= */
-
+        /* AUTH STATUS BADGE */
         .auth-status {
-          margin-top: 25px;
-
+          margin-top: 24px;
           padding: 10px 12px;
-
-          border: 1px solid #e3e9f1;
-
-          border-radius: 9px;
-
+          border-radius: 8px;
           background: #f8fafc;
-
-          color: #637186;
-
+          border: 1px solid #e2e8f0;
+          color: #64748b;
           text-align: center;
-
-          font-size: 11px;
-
+          font-size: 12px;
           font-weight: 600;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
         }
 
         .auth-status svg {
-          color: #1769d2;
+          color: #2563eb;
         }
 
         .footer-note {
-          margin: 15px auto 0;
-
-          max-width: 500px;
-
-          color: #98a3b1;
-
+          margin: 18px auto 0;
+          color: #94a3b8;
           text-align: center;
-
-          font-size: 10.5px;
-
-          line-height: 1.6;
+          font-size: 11.5px;
         }
 
-
-        /* ================================
-           TABLET
-        ================================= */
-
-        @media (max-width: 850px) {
-
+        /* RESPONSIVE DESIGN */
+        @media (max-width: 880px) {
           .login-shell {
             grid-template-columns: 1fr;
-
-            max-width: 560px;
+            max-width: 480px;
           }
 
-          .login-info {
-            padding: 35px 38px;
-
-            border-right: none;
-
-            border-bottom: 1px solid #e7edf5;
+          .login-info, .login-form {
+            padding: 36px 28px;
           }
 
           .login-info h1 {
             font-size: 28px;
           }
-
-          .login-points {
-            margin-top: 25px;
-          }
-
-          .system-summary {
-            margin-top: 25px;
-          }
-
-          .login-form {
-            padding: 42px 38px 38px;
-          }
         }
 
-
-        /* ================================
-           MOBILE
-        ================================= */
-
-        @media (max-width: 520px) {
-
+        @media (max-width: 480px) {
           .login-page {
-            padding: 14px;
-
-            align-items: flex-start;
+            padding: 12px;
           }
 
           .login-shell {
-            margin-top: 10px;
-
             border-radius: 16px;
-          }
-
-          .login-info {
-            padding: 30px 25px;
-          }
-
-          .login-info h1 {
-            font-size: 25px;
-          }
-
-          .login-info > p {
-            font-size: 13px;
-          }
-
-          .login-point {
-            font-size: 13px;
           }
 
           .system-summary {
             display: none;
           }
-
-          .login-form {
-            padding: 34px 25px 30px;
-          }
-
-          .login-form h2 {
-            font-size: 26px;
-          }
-
-          .login-input {
-            padding-left: 46px !important;
-          }
         }
-
       `}</style>
 
-
-      {/* =====================================
-          MAIN LOGIN SHELL
-      ====================================== */}
-
-      <div className="login-shell">
-
-
-        {/* =====================================
-            LEFT SIDE
-        ====================================== */}
-
-        <section className="login-info">
-           <div className="brand-mark">
-            NH 
-
-          </div>
-                  
-          
-
-          <h1>
-            Operate the network
-            <br />
-            with confidence.
-          </h1>
-
-          <p>
-            A controlled operations console for monitoring,
-            predicting, recovering and reintegrating nodes
-            in a continuously running virtual ad-hoc network.
-          </p>
-
-
-          <div className="login-points">
-
-            <div className="login-point">
-
-              <div className="login-point-icon">
-                <CheckCircle2
-                  size={17}
-                  color="#1769d2"
-                />
+        <div className="login-shell">
+          {/* LEFT PANEL */}
+          <section className="login-info">
+            <div>
+              {/* BRAND TEXT ONLY (TWO LINES) */}
+              <div className="brand-title">
+                <span>Network</span>
+                <span className="brand-accent">Heal</span>
               </div>
 
-              Continuous network visibility
+              <h1>
+                Operate the network
+                <br />
+                with confidence.
+              </h1>
 
+              <p className="login-info-desc">
+                A controlled operations console for monitoring, predicting, recovering,
+                and reintegrating nodes in a continuously running virtual ad-hoc network.
+              </p>
+
+              <div className="login-points">
+                <div className="login-point">
+                  <div className="login-point-icon">
+                    <CheckCircle2 size={16} color="#38bdf8" />
+                  </div>
+                  Continuous network visibility
+                </div>
+
+                <div className="login-point">
+                  <div className="login-point-icon">
+                    <CheckCircle2 size={16} color="#38bdf8" />
+                  </div>
+                  AI-assisted fault prediction
+                </div>
+
+                <div className="login-point">
+                  <div className="login-point-icon">
+                    <CheckCircle2 size={16} color="#38bdf8" />
+                  </div>
+                  Auditable recovery workflow
+                </div>
+              </div>
             </div>
 
-
-            <div className="login-point">
-
-              <div className="login-point-icon">
-                <CheckCircle2
-                  size={17}
-                  color="#1769d2"
-                />
+            <div className="system-summary">
+              <div className="summary-item">
+                <Network size={18} strokeWidth={2.2} className="summary-icon" />
+                <div className="summary-label">Network</div>
+                <div className="summary-value">Live monitoring</div>
               </div>
 
-              AI-assisted fault prediction
+              <div className="summary-item">
+                <Cpu size={18} strokeWidth={2.2} className="summary-icon" />
+                <div className="summary-label">AI Engine</div>
+                <div className="summary-value">Prediction ready</div>
+              </div>
 
+              <div className="summary-item">
+                <Activity size={18} strokeWidth={2.2} className="summary-icon" />
+                <div className="summary-label">Recovery</div>
+                <div className="summary-value">Self-healing</div>
+              </div>
+            </div>
+          </section>
+
+          {/* RIGHT FORM PANEL */}
+          <section className="login-form">
+            <div className="login-brand">
+              Operations Console
             </div>
 
+            <h2>Operator sign in</h2>
 
-            <div className="login-point">
-
-              <div className="login-point-icon">
-                <CheckCircle2
-                  size={17}
-                  color="#1769d2"
-                />
-              </div>
-
-              Auditable recovery workflow
-
+            <div className="login-subtitle">
+              Authenticated access is required to enter the network console.
             </div>
 
-          </div>
-
-
-          <div className="system-summary">
-
-            <div className="summary-item">
-
-              <Network
-                size={18}
-                strokeWidth={2}
-                className="summary-icon"
-              />
-
-              <div className="summary-label">
-                Network
+            <form onSubmit={submit}>
+              <div className="field">
+                <label>Operator email</label>
+                <div className="input-wrapper">
+                  <input
+                      className="login-input"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      type="email"
+                      placeholder="operator@networkheal.com"
+                      required
+                      autoComplete="email"
+                  />
+                  <Mail className="input-icon" size={18} strokeWidth={2} />
+                </div>
               </div>
 
-              <div className="summary-value">
-                Live monitoring
+              <div className="field">
+                <label>Password</label>
+                <div className="input-wrapper">
+                  <input
+                      className="login-input"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      type="password"
+                      placeholder="Enter password"
+                      required
+                      autoComplete="current-password"
+                  />
+                  <LockKeyhole className="input-icon" size={18} strokeWidth={2} />
+                </div>
               </div>
 
-            </div>
-
-
-            <div className="summary-item">
-
-              <Cpu
-                size={18}
-                strokeWidth={2}
-                className="summary-icon"
-              />
-
-              <div className="summary-label">
-                AI Engine
+              <div className="forgot-row">
+                <button type="button" className="forgot" onClick={forgot}>
+                  Forgot password?
+                </button>
               </div>
 
-              <div className="summary-value">
-                Prediction ready
-              </div>
-
-            </div>
-
-
-            <div className="summary-item">
-
-              <Activity
-                size={18}
-                strokeWidth={2}
-                className="summary-icon"
-              />
-
-              <div className="summary-label">
-                Recovery
-              </div>
-
-              <div className="summary-value">
-                Self-healing
-              </div>
-
-            </div>
-
-          </div>
-
-        </section>
-
-
-        {/* =====================================
-            RIGHT SIDE
-        ====================================== */}
-
-        <section className="login-form">
-
-
-          <div className="login-brand">
-
-            <BrainCircuit
-              size={19}
-              strokeWidth={2.2}
-            />
-
-            Network Heal Operations
-
-          </div>
-
-
-          <h2>
-            Operator sign in
-          </h2>
-
-
-          <div className="login-subtitle">
-            Authenticated access is required to enter
-            the network console.
-          </div>
-
-
-          <form onSubmit={submit}>
-
-
-            {/* EMAIL */}
-
-            <div className="field">
-
-              <label>
-                Operator email
-              </label>
-
-
-              <div className="input-wrapper">
-
-                <Mail
-                  className="input-icon"
-                  size={17}
-                  strokeWidth={2}
-                />
-
-
-                <input
-                  className="login-input"
-                  value={email}
-                  onChange={e =>
-                    setEmail(e.target.value)
-                  }
-                  type="email"
-                  placeholder="operator@networkheal.com"
-                  required
-                  autoComplete="email"
-                />
-
-              </div>
-
-            </div>
-
-
-            {/* PASSWORD */}
-
-            <div className="field">
-
-              <label>
-                Password
-              </label>
-
-
-              <div className="input-wrapper">
-
-                <LockKeyhole
-                  className="input-icon"
-                  size={17}
-                  strokeWidth={2}
-                />
-
-
-                <input
-                  className="login-input"
-                  value={password}
-                  onChange={e =>
-                    setPassword(e.target.value)
-                  }
-                  type="password"
-                  placeholder="Enter password"
-                  required
-                  autoComplete="current-password"
-                />
-
-              </div>
-
-            </div>
-
-
-            {/* FORGOT PASSWORD */}
-
-            <div className="forgot-row">
+              {message && (
+                  <div className={`message ${message.type}`}>
+                    {message.text}
+                  </div>
+              )}
 
               <button
-                type="button"
-                className="forgot"
-                onClick={forgot}
+                  type="submit"
+                  className="login-button"
+                  disabled={loading}
               >
-                Forgot password?
+                {loading ? (
+                    <>
+                      <Loader2 size={18} className="spin-icon" />
+                      Signing in…
+                    </>
+                ) : (
+                    'Sign in securely'
+                )}
               </button>
+            </form>
 
+            <div className="auth-status">
+              <ShieldCheck size={15} />
+              {configured
+                  ? 'Firebase Authentication connected'
+                  : 'Development mode: Firebase configuration not detected'}
             </div>
 
-
-            {/* MESSAGE */}
-
-            {message && (
-              <div
-                className={`message ${message.type}`}
-              >
-                {message.text}
-              </div>
-            )}
-
-
-            {/* LOGIN BUTTON */}
-
-            <button
-              type="submit"
-              className="login-button"
-              disabled={loading}
-            >
-              {loading
-                ? 'Signing in…'
-                : 'Sign in securely'}
-            </button>
-
-          </form>
-
-
-          {/* AUTH STATUS */}
-
-          <div className="auth-status">
-
-            <ShieldCheck
-              size={13}
-              style={{
-                verticalAlign: '-2px',
-                marginRight: 5,
-              }}
-            />
-
-            {configured
-              ? 'Firebase Authentication connected'
-              : 'Development mode: Firebase configuration not detected'}
-
-          </div>
-
-
-          {/* FOOTER */}
-
-          <div className="footer-note">
-
-            @ 2026 Network Heal. All rights reserved.
-
-          </div>
-
-        </section>
-
+            <div className="footer-note">
+              © 2026 Network Heal. All rights reserved.
+            </div>
+          </section>
+        </div>
       </div>
-
-    </div>
   );
 }
